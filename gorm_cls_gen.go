@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/yylego/done"
 	"github.com/yylego/formatgo"
@@ -45,7 +44,7 @@ type CodeGenerationConfig struct {
 	schemas          []*SchemaConfig // Schema configurations used in code generation // 用于代码生成的 schema 配置
 	methodOutputPath string          // Output path of generated method code // 生成方法代码的输出路径
 	structOutputPath string          // Output path of generated struct code // 生成结构体代码的输出路径
-	isGenPreventEdit bool            // Generate "DO NOT EDIT" comment headers // 是否生成"请勿编辑"注释头部
+	doNotEdit        bool            // Generate "DO NOT EDIT" comment headers // 是否生成"请勿编辑"注释头部
 	generatedFromPos string          // Position where code generation was triggered // 代码生成的触发位置
 	goBuildDirective string          // Go build directive at file top (e.g. "!gormcngen_generate") // 文件顶部的 go 构建指令
 }
@@ -62,7 +61,7 @@ func NewCodeGenerationConfig(schemas []*SchemaConfig) *CodeGenerationConfig {
 		schemas:          schemas,
 		methodOutputPath: "",
 		structOutputPath: "",
-		isGenPreventEdit: true,                       // Default true, adds DO NOT EDIT comment // 默认为 true，添加请勿编辑注释
+		doNotEdit:        true,                       // Default true, adds DO NOT EDIT comment // 默认为 true，添加请勿编辑注释
 		generatedFromPos: utils.GetGenPosFuncMark(2), // Auto capture position, used in code references // 自动捕获位置以便代码引用
 		goBuildDirective: DirectiveSkipGenerate,      // Default to skip compilation during code generation // 默认在代码生成时跳过编译
 	}
@@ -74,7 +73,7 @@ type Configs = CodeGenerationConfig
 
 // NewConfigs initializes a Configs instance based on provided models and options.
 // NewConfigs 根据提供的模型和选项初始化 Configs 实例
-func NewConfigs(models []interface{}, options *Options, outputPath string) *Configs {
+func NewConfigs(models []any, options *Options, outputPath string) *Configs {
 	schemas := make([]*SchemaConfig, 0, len(models))
 	for _, object := range models {
 		schemas = append(schemas, NewSchemaConfig(object, options)) // Convert models into schema configurations. // 将模型转化为 Schema 配置
@@ -108,27 +107,27 @@ func (cfg *Configs) WithStructOutputPath(path string) *Configs {
 	return cfg
 }
 
-// WithIsGenPreventEdit controls adding "DO NOT EDIT" comment headers
+// WithDoNotEdit controls adding "DO NOT EDIT" comment headers
 // When enabled, adds warning comments to prevent editing of generated files
 // Set to false if you want clean generated code without warning headers
 //
-// WithIsGenPreventEdit 控制是否添加"请勿编辑"注释头部
+// WithDoNotEdit 控制是否添加"请勿编辑"注释头部
 // 启用时，添加警告注释以防止手动编辑生成的文件
 // 如果你想要干净的生成代码而不带警告头部，设置为 false
-func (cfg *Configs) WithIsGenPreventEdit(isGenPreventEdit bool) *Configs {
-	cfg.isGenPreventEdit = isGenPreventEdit
+func (cfg *Configs) WithDoNotEdit(doNotEdit bool) *Configs {
+	cfg.doNotEdit = doNotEdit
 	return cfg
 }
 
 // WithGeneratedFromPos sets custom source location info in generated files
+// NewConfigs records the position where it gets called, so use this just to replace that position
 // Pass blank string to disable source location info
 // Pass non-blank string to show custom location info in generated file headings
-// Use GetGenPosFuncMark() function to auto get current position
 //
 // WithGeneratedFromPos 为生成文件设置自定义源位置信息
+// NewConfigs 已自动记下调用它的位置，只在要改写时才需要调用本方法
 // 传入空字符串禁用源位置显示
 // 传入非空字符串在生成文件头部显示自定义位置信息
-// 使用 GetGenPosFuncMark() 函数自动获取当前位置
 func (cfg *Configs) WithGeneratedFromPos(generatedFromPos string) *Configs {
 	cfg.generatedFromPos = generatedFromPos
 	return cfg
@@ -189,10 +188,42 @@ func (cfg *Configs) Gen() {
 	}
 
 	// determine the position-sequence of new code blocks. // 确定新增代码块的顺序位置。
-	var newCodeSequence atomic.Int64
+	var newCodeSequence int
 
 	// Create a slice to store elements that need edits. // 创建一个切片，用于存储所有需要编辑的元素
 	var editingElements = make([]*elementType, 0, len(cfg.schemas)*3)
+
+	// addEditingElement updates the block when it exists, otherwise appends it as a new block at the end of the file
+	// addEditingElement 代码块已存在时更新它，否则作为新代码块追加到文件末尾
+	addEditingElement := func(path string, astNode ast.Node, exist bool, newSourceBlock string, pkgImports map[string]bool) {
+		if !exist {
+			newCodeSequence++
+			astNode = syntaxgo_astnode.NewNode(token.Pos(newCodeSequence), 0)
+		}
+		editingElements = append(editingElements, &elementType{
+			sourcePath:     path,
+			astNode:        astNode,
+			exist:          exist,
+			newSourceBlock: newSourceBlock,
+			pkgImports:     pkgImports,
+		})
+	}
+
+	// The files get written back once at the end, so each one gets parsed once and the positions remain valid across the schemas
+	// 文件到最后才统一写回，所以每个文件只解析一次，各个 schema 用到的位置都以它为准
+	var path2astFile = map[string]*ast.File{}
+	parseAstFile := func(path string, schemaConfig *SchemaConfig) *ast.File {
+		if astFile, ok := path2astFile[path]; ok {
+			return astFile
+		}
+		if !osmustexist.IsFileExist(path) {
+			panicSourceFileNotExist(path, filepath.Base(schemaConfig.sch.ModelType.PkgPath()))
+		}
+		astBundle := rese.P1(syntaxgo_ast.NewAstBundleV4(path))
+		astFile, _ := astBundle.GetBundle()
+		path2astFile[path] = astFile
+		return astFile
+	}
 
 	// Iterate through each schema configuration to generate the corresponding code. // 遍历每个 schema 配置，生成相应的代码
 	for _, schemaConfig := range cfg.schemas {
@@ -201,75 +232,27 @@ func (cfg *Configs) Gen() {
 
 		// Handle method-related code logic. // 处理与方法相关的代码逻辑
 		if path := cfg.methodOutputPath; path != "" {
-			if !osmustexist.IsFileExist(path) {
-				panicSourceFileNotExist(path, filepath.Base(schemaConfig.sch.ModelType.PkgPath()))
+			astFile := parseAstFile(path, schemaConfig)
+
+			// Locate the AST definition of the method. // 查找方法的 AST 定义
+			methodTypeDeclaration, ok := syntaxgo_search.FindFunctionByReceiverAndName(astFile, schemaConfig.sch.Name, schemaConfig.methodName)
+			// 当函数不存在时，是否生成它。前面的当函数已存在时，就必须更新它的内容，避免剩个不维护的函数，被其他逻辑误用
+			if ok || schemaConfig.options.columnsMethod {
+				addEditingElement(path, methodTypeDeclaration, ok, output.methodCode, output.pkgImports)
+			} else {
+				zaplog.LOG.Debug("choose not gen new simple columns function so skip", zap.String("name", schemaConfig.sch.Name+"."+schemaConfig.methodName))
 			}
 
-			astBundle := rese.P1(syntaxgo_ast.NewAstBundleV4(path))
-			astFile, _ := astBundle.GetBundle()
-
-			{
-				// Locate the AST definition of the method. // 查找方法的 AST 定义
-				methodTypeDeclaration, ok := syntaxgo_search.FindFunctionByReceiverAndName(astFile, schemaConfig.sch.Name, schemaConfig.methodName)
-				if ok {
-					// If the method exists, prepare to update its code block. // 如果方法已存在，准备更新代码块
-					editingElements = append(editingElements, &elementType{
-						sourcePath:     path,
-						astNode:        methodTypeDeclaration,
-						exist:          true,
-						newSourceBlock: output.methodCode,
-						pkgImports:     output.pkgImports,
-					})
-				} else {
-					// 当函数不存在时，是否生成它。前面的当函数已存在时，就必须更新它的内容，避免剩个不维护的函数，被其他逻辑误用
-					if schemaConfig.options.isGenNewSimpleColumns {
-						// If the method does not exist, prepare to add a new code block. // 如果方法不存在，准备添加新代码块
-						editingElements = append(editingElements, &elementType{
-							sourcePath:     path,
-							astNode:        syntaxgo_astnode.NewNode(token.Pos(newCodeSequence.Add(1)), 0),
-							exist:          false,
-							newSourceBlock: output.methodCode,
-							pkgImports:     output.pkgImports,
-						})
-					} else {
-						zaplog.LOG.Debug("choose not gen new simple columns function so skip", zap.String("name", schemaConfig.sch.Name+"."+schemaConfig.methodName))
-					}
-				}
-			}
-
-			if schemaConfig.options.isGenFuncTableColumns {
+			if schemaConfig.options.tableColumns {
 				// Locate the AST definition of the method. // 查找方法的 AST 定义
 				methodTypeDeclaration, ok := syntaxgo_search.FindFunctionByReceiverAndName(astFile, schemaConfig.sch.Name, schemaConfig.methodNameTableColumns)
-				if ok {
-					// If the method exists, prepare to update its code block. // 如果方法已存在，准备更新代码块
-					editingElements = append(editingElements, &elementType{
-						sourcePath:     path,
-						astNode:        methodTypeDeclaration,
-						exist:          true,
-						newSourceBlock: output.methodTableColumnsCode,
-						pkgImports:     output.pkgImports,
-					})
-				} else {
-					// If the method does not exist, prepare to add a new code block. // 如果方法不存在，准备添加新代码块
-					editingElements = append(editingElements, &elementType{
-						sourcePath:     path,
-						astNode:        syntaxgo_astnode.NewNode(token.Pos(newCodeSequence.Add(1)), 0),
-						exist:          false,
-						newSourceBlock: output.methodTableColumnsCode,
-						pkgImports:     output.pkgImports,
-					})
-				}
+				addEditingElement(path, methodTypeDeclaration, ok, output.tableColumnsCode, output.pkgImports)
 			}
 		}
 
 		// Handle struct-related code logic. // 处理与结构体相关的代码逻辑
 		if path := cfg.structOutputPath; path != "" {
-			if !osmustexist.IsFileExist(path) {
-				panicSourceFileNotExist(path, filepath.Base(schemaConfig.sch.ModelType.PkgPath()))
-			}
-
-			astBundle := rese.P1(syntaxgo_ast.NewAstBundleV4(path))
-			astFile, _ := astBundle.GetBundle()
+			astFile := parseAstFile(path, schemaConfig)
 
 			// Locate the AST definition of the struct. // 查找结构体的 AST 定义
 			// Find the struct declaration in the AST using its name.
@@ -280,7 +263,7 @@ func (cfg *Configs) Gen() {
 				if schemaConfig.options.matchIgnoreExportable {
 					// If the struct name is not found, toggle the exportable statue of the struct name.
 					// 如果结构体名称未找到，则切换结构体名称的导出性（首字母大小写）
-					newStructName := utils.SwitchToggleExportable(schemaConfig.structName)
+					newStructName := utils.ToggleExportable(schemaConfig.structName)
 					// If the toggled struct name differs from the first name, search again with the new name.
 					// 如果切换后的结构体名称与原名称不同，使用新名称再次查找
 					if newStructName != schemaConfig.structName {
@@ -290,25 +273,7 @@ func (cfg *Configs) Gen() {
 					}
 				}
 			}
-			if ok {
-				// If the struct exists, prepare to update its code block. // 如果结构体已存在，准备更新代码块
-				editingElements = append(editingElements, &elementType{
-					sourcePath:     path,
-					astNode:        structTypeDeclaration,
-					exist:          true,
-					newSourceBlock: output.structCode,
-					pkgImports:     output.pkgImports,
-				})
-			} else {
-				// If the struct does not exist, prepare to add a new code block. // 如果结构体不存在，准备添加新代码块
-				editingElements = append(editingElements, &elementType{
-					sourcePath:     path,
-					astNode:        syntaxgo_astnode.NewNode(token.Pos(newCodeSequence.Add(1)), 0),
-					exist:          false,
-					newSourceBlock: output.structCode,
-					pkgImports:     output.pkgImports,
-				})
-			}
+			addEditingElement(path, structTypeDeclaration, ok, output.structCode, output.pkgImports)
 		}
 	}
 
@@ -370,7 +335,7 @@ func (cfg *Configs) Gen() {
 
 	// Inject/remove generated code documentation headers based on config // 根据配置注入或移除生成代码文档头部
 	for _, tuple := range path2codeMap {
-		tuple.sourceCode = processDoNotEditComment(tuple.sourceCode, cfg.isGenPreventEdit, cfg.generatedFromPos, cfg.goBuildDirective)
+		tuple.sourceCode = processDoNotEditComment(tuple.sourceCode, cfg.doNotEdit, cfg.generatedFromPos, cfg.goBuildDirective)
 	}
 
 	// Format the updated source code and write it back to the respective files. // 格式化更新后的源代码，再写回相应的文件
@@ -381,19 +346,19 @@ func (cfg *Configs) Gen() {
 }
 
 // processDoNotEditComment adds/removes "DO NOT EDIT" comment headers based on options
-// When isGenPreventEdit is true, adds warning comments to files
-// When isGenPreventEdit is false, removes existing generated headers
+// When doNotEdit is true, adds warning comments to files
+// When doNotEdit is false, removes existing generated headers
 // When goBuildDirective is non-blank, embeds "//go:build" directive inside the comment block
 // Accepts both "!tag" and "//go:build !tag" formats, auto adds prefix if missing
 // Returns the source code with correct heading processing and spacing
 //
 // processDoNotEditComment 根据选项添加或移除"请勿编辑"注释头部
-// 当 isGenPreventEdit 为 true 时，向文件添加警告注释
-// 当 isGenPreventEdit 为 false 时，移除现有的生成头部
+// 当 doNotEdit 为 true 时，向文件添加警告注释
+// 当 doNotEdit 为 false 时，移除现有的生成头部
 // 当 goBuildDirective 非空时，在注释块中间嵌入 "//go:build" 指令
 // 同时支持 "!tag" 和 "//go:build !tag" 两种格式，缺少前缀时自动补全
 // 返回经过正确头部处理和间距的源代码
-func processDoNotEditComment(sourceCode []byte, isGenPreventEdit bool, generatedFromPos string, goBuildDirective string) []byte {
+func processDoNotEditComment(sourceCode []byte, doNotEdit bool, generatedFromPos string, goBuildDirective string) []byte {
 	const prefix = "// Code generated"
 	const suffix = "// ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END =========="
 
@@ -420,7 +385,7 @@ func processDoNotEditComment(sourceCode []byte, isGenPreventEdit bool, generated
 		newSource = newSource[edx:]
 	}
 
-	if isGenPreventEdit {
+	if doNotEdit {
 		return []byte(notEditComment + newSource)
 	}
 	return []byte(newSource)

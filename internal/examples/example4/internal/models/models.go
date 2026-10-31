@@ -1,37 +1,30 @@
-// Package models demonstrates native language field naming with cnm tag support
-// Auto contains Student and Class structs with Chinese field aliases
-// Used to showcase custom tag-based column name generation patterns
+// Package models holds the table structs of example4, with the columns generated into models.gen.go
 //
-// models 包演示使用 cnm 标签支持的原生语言字段命名
-// 自动包含带有中文字段别名的 Student 和 Class 结构体
-// 用于展示基于自定义标签的列名生成模式
+// models 包存放 example4 的数据表模型，它们的列定义生成到 models.gen.go
 package models
 
-type TrackType string
+import "gorm.io/gorm"
 
-const (
-	Arts    TrackType = "Arts"
-	Science TrackType = "Science"
-)
-
-/*
-假设开发者英语水平不高，只会些塑料英语，甚至有字段名对齐的强迫症，则允许开发者使用别名
-*/
-
-type Student struct {
-	ClassCode string    `gorm:"column:class_code" cnm:"V班级编码"`
-	Num       int       `gorm:"column:num;primaryKey;autoIncrement:true" cnm:"V学号"` //塑料英语，正确的是“student ID”
-	Name      string    `gorm:"column:name" cnm:"V名字"`
-	Track     TrackType `gorm:"column:track" cnm:"V科类"` // 文理科
-	BornDate  string    `gorm:"column:age" cnm:"V生日"`   //塑料英语，正确的是“Date of Birth”
+// Contact is a plain struct, embedded into Coach with a column prefix
+// Contact 是普通结构体，带列名前缀嵌入到 Coach 里
+type Contact struct {
+	Phone   string
+	Mailbox string
 }
 
-/*
-彻底放弃治疗直接使用汉语编程，毕竟汉语天然的表意比较全面，而且非常精悍，而且字段名长度相同有利于代码对齐和整洁（这点对强迫症非常友善）
-*/
+// Coach shows the three kinds of fields that are not plain columns
+// Coach 展示三种不是普通列的字段
+type Coach struct {
+	gorm.Model // Anonymous embedding: ID, CreatedAt, UpdatedAt and DeletedAt keep the same names // 匿名嵌入：ID、CreatedAt、UpdatedAt、DeletedAt 保持原名
+	Name       string
+	Contact    Contact   `gorm:"embedded;embeddedPrefix:contact_"` // Named embedding: ContactPhone and ContactMailbox // 具名嵌入：生成 ContactPhone 和 ContactMailbox
+	Courses    []*Course `gorm:"foreignKey:CoachID"`               // Association: no column in the table, gets skipped // 关联字段：表里没有对应的列，不生成
+}
 
-type Class struct {
-	V班级编码 string `gorm:"column:class_code;primaryKey;"`
-	V班级名称 string `gorm:"column:class_name;unique"`
-	V班主任名 string `gorm:"column:class_head_name;unique;"`
+// Course belongs to a coach
+// Course 属于一位教练
+type Course struct {
+	ID      uint
+	Title   string
+	CoachID uint
 }

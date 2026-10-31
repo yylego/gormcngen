@@ -1,34 +1,24 @@
-// Package example2 demonstrates column-based search operations with GORM
-// Shows type-safe WHERE conditions, OR/AND combinations, and condition expression building
-// Used to showcase advanced column operation chaining and condition construction
+// Package example2 shows conditions with AND / OR, ordering and updates through the generated columns
 //
-// example2 演示基于列的 GORM 查询操作
-// 展示类型安全的 WHERE 条件、OR/AND 组合和查询表达式构建
-// 用于展示高级列操作链式调用和查询构建
+// example2 演示用生成的列写 AND / OR 条件、排序和更新
 package example2
 
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/done"
 	"github.com/yylego/gormcngen/internal/examples/example2/internal/models"
-	"github.com/yylego/neatjson/neatjsons"
 	"github.com/yylego/rese"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-// Shared database instance in the tests
-// 测试用的全局数据库实例
 var caseDB *gorm.DB
 
-// TestMain sets up database with test data before running tests
-// 在运行测试前设置带有测试数据的数据库
 func TestMain(m *testing.M) {
 	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
 	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
@@ -36,99 +26,70 @@ func TestMain(m *testing.M) {
 	}))
 	defer rese.F0(rese.P1(db.DB()).Close)
 
-	done.Done(db.AutoMigrate(&models.Person{}))
-	done.Done(db.Save(&models.Person{
-		ID:        0,
-		Name:      "abc",
-		BirthDate: "1970-01-01",
-		Enrolled:  false,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}).Error)
-	done.Done(db.Save(&models.Person{
-		ID:        0,
-		Name:      "aaa",
-		BirthDate: "2023-12-28",
-		Enrolled:  false,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+	done.Done(db.AutoMigrate(&models.Student{}))
+	done.Done(db.Create([]*models.Student{
+		{Name: "Alice", Grade: 3, Points: 90, Enrolled: true},
+		{Name: "Bob", Grade: 2, Points: 75, Enrolled: true},
+		{Name: "Carmen", Grade: 3, Points: 60, Enrolled: false},
+		{Name: "Dana", Grade: 1, Points: 85, Enrolled: true},
 	}).Error)
 
 	caseDB = db
 	m.Run()
 }
 
-// TestSelect demonstrates basic column-based search operations
-// Uses type-safe column references in WHERE conditions
-//
-// TestSelect 演示基本的基于列的查询操作
-// 使用类型安全的列引用进行 WHERE 条件查询
-func TestSelect(t *testing.T) {
-	var one models.Person
-	c := one.Columns()
-	require.NoError(t, caseDB.Where(c.Name.Eq("abc")).Where(c.Enrolled.IsFALSE()).First(&one).Error)
-	require.Equal(t, "abc", one.Name)
-	t.Log(neatjsons.S(one))
+// TestConditions combines conditions with OR and AND, each one wrapped in parentheses so the logic stays as written
+// TestConditions 用 OR 和 AND 组合条件，每个条件都加括号，逻辑跟写出来的一致
+func TestConditions(t *testing.T) {
+	cls := (&models.Student{}).Columns()
+
+	// (grade=3 OR grade=2) AND enrolled=true
+	qx := cls.Qx(cls.Grade.Eq(3)).
+		OR(cls.Qx(cls.Grade.Eq(2))).
+		AND(cls.Qx(cls.Enrolled.Eq(true)))
+
+	var students []*models.Student
+	require.NoError(t, caseDB.Where(qx.Qx3()).Order(cls.Name.Asc()).Find(&students).Error)
+
+	require.Len(t, students, 2)
+	require.Equal(t, "Alice", students[0].Name)
+	require.Equal(t, "Bob", students[1].Name)
 }
 
-// TestSelect_2 demonstrates a complex search with OR/AND combinations
-// Shows advanced column operation chaining and condition building
-//
-// TestSelect_2 演示带有 OR/AND 组合的复杂查询
-// 展示高级列操作链式调用和查询构建
-func TestSelect_2(t *testing.T) {
-	var res []*models.Person
-	c := (&models.Person{}).Columns()
-	require.NoError(t, caseDB.Where(c.Name.Qx("=?", "abc").
-		OR(
-			c.Name.Qx("=?", "aaa"),
-		).
-		AND(
-			c.CreatedAt.Qx(">=?", time.Unix(0, 0).In(time.UTC)),
-			c.UpdatedAt.Qx(">=?", time.Unix(0, 0).In(time.UTC)),
-		).Qx4()).Where(c.Enrolled.IsFALSE()).Find(&res).Error)
-	require.Contains(t, []string{"abc", "aaa"}, res[0].Name)
-	require.Contains(t, []string{"abc", "aaa"}, res[1].Name)
-	t.Log(neatjsons.S(res))
+// TestSorting sorts with the generated columns, Desc() and Asc() give GORM sorting clauses
+// TestSorting 用生成的列排序，Desc() 和 Asc() 给出 GORM 的排序子句
+func TestSorting(t *testing.T) {
+	cls := (&models.Student{}).Columns()
+
+	var students []*models.Student
+	require.NoError(t, caseDB.Where(cls.Enrolled.Eq(true)).Order(cls.Points.Desc()).Find(&students).Error)
+
+	require.Len(t, students, 3)
+	require.Equal(t, "Alice", students[0].Name)
+	require.Equal(t, "Dana", students[1].Name)
+	require.Equal(t, "Bob", students[2].Name)
 }
 
-// TestSelect_3 demonstrates condition expression building with custom conditions
-// Uses column condition expressions with AND logic combinations
-//
-// TestSelect_3 演示使用自定义条件构建查询表达式
-// 使用列查询表达式与 AND 逻辑组合
-func TestSelect_3(t *testing.T) {
-	var one models.Person
-	c := one.Columns()
+// TestUpdate updates one column, two columns, and a column based on its own value, each without column strings
+// TestUpdate 更新一列、更新多列、在列自身的值上做加减，都不用写列名字符串
+func TestUpdate(t *testing.T) {
+	cls := (&models.Student{}).Columns()
 
-	qsx := c.Name.Qx("= ?", "abc").
-		AND(
-			c.Enrolled.Qc("IS FALSE").Qx(),
-			c.BirthDate.Qx("=?", "1970-01-01"),
-		)
+	// One column: Kv gives the column name and the value
+	// 一列：Kv 给出列名和值
+	require.NoError(t, caseDB.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).Update(cls.Grade.Kv(4)).Error)
 
-	require.NoError(t, caseDB.Where(qsx.Qx2()).First(&one).Error)
-	require.Equal(t, "abc", one.Name)
-	t.Log(neatjsons.S(one))
-}
+	// Two columns: Kw collects them into one map
+	// 多列：Kw 把它们收进同一个 map
+	require.NoError(t, caseDB.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).Updates(cls.Kw(cls.Enrolled.Kv(true)).Kw(cls.Points.Kv(70)).AsMap()).Error)
 
-// TestSelect_4 demonstrates advanced condition building with nested expressions
-// Shows column-scope expression composition and nesting
-//
-// TestSelect_4 演示使用嵌套表达式的高级查询构建
-// 展示列级查询表达式组合和嵌套
-func TestSelect_4(t *testing.T) {
-	var one models.Person
-	c := one.Columns()
+	// Based on its own value: KeAdd gives points = points + 5
+	// 在自身的值上做加法：KeAdd 生成 points = points + 5
+	require.NoError(t, caseDB.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).UpdateColumn(cls.Points.KeAdd(5)).Error)
 
-	qsx := c.Qx(
-		c.Name.Eq("abc"),
-	).AND(
-		c.Qx(c.Enrolled.IsFALSE()),
-		c.Qx(c.BirthDate.Eq("1970-01-01")),
-	)
-
-	require.NoError(t, caseDB.Where(qsx.Qx2()).First(&one).Error)
-	require.Equal(t, "abc", one.Name)
-	t.Log(neatjsons.S(one))
+	var carmen models.Student
+	require.NoError(t, caseDB.Where(cls.Name.Eq("Carmen")).First(&carmen).Error)
+	require.Equal(t, 4, carmen.Grade)
+	require.True(t, carmen.Enrolled)
+	require.Equal(t, 75, carmen.Points)
 }

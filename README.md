@@ -92,10 +92,10 @@ Create the target file to hold generated code and the test file containing gener
 
 ```bash
 # Create target file to hold generated code with package declaration
-echo "package models" > internal/models/ngen.go
+echo "package models" > internal/models/models.gen.go
 
 # Create test file containing generation logic with package declaration
-echo "package models" > internal/models/ngen_test.go
+echo "package models" > internal/models/models.gen_test.go
 ```
 
 ### 4. Write Generation Logic
@@ -104,7 +104,7 @@ Write the code generation logic in the test file, configure generation options a
 
 **Note**: In Go, using test files to generate source code is a common practice.
 
-Create `internal/models/ngen_test.go`:
+Create `internal/models/models.gen_test.go`:
 
 ```go
 package models
@@ -117,28 +117,23 @@ import (
     "github.com/yylego/runpath/runtestpath"
 )
 
-//go:generate go test -run ^TestGenerate$ -tags=gormcngen_generate
-func TestGenerate(t *testing.T) {
-    // Get absolute path to target file (ngen.go)
+//go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
+func TestGenerateModels(t *testing.T) {
+    // Get absolute path to target file (models.gen.go)
     absPath := osmustexist.FILE(runtestpath.SrcPath(t))
     t.Log(absPath)
 
-    // Configure generation options
-    options := gormcngen.NewOptions().
-        WithColumnClassExportable(true).
-        WithColumnsMethodRecvName("c").
-        WithColumnsCheckFieldType(true)
+    // The default options fit gormrepo: exported AccountColumns, the recv "c", type check and TableColumns()
+    options := gormcngen.NewOptions()
 
     // Define models to process
-    models := []interface{}{
-		&Account{},
-	}
+    models := []any{
+        &Account{},
+    }
 
     // Create config and generate
     cfg := gormcngen.NewConfigs(models, options, absPath)
-    cfg.WithIsGenPreventEdit(true)  // Add "DO NOT EDIT" warning headers (default: true)
-    cfg.WithGeneratedFromPos(gormcngen.GetGenPosFuncMark(0))  // Show generation source location (default: show)
-    cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // Add build directive to solve regeneration problem
+    cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // The default, written out to show it
     cfg.Gen()
 }
 ```
@@ -156,9 +151,9 @@ cd internal/models
 go test -v ./...
 ```
 
-🎉 **Generation Complete!** The `ngen.go` file now contains the generated column access methods.
+🎉 **Generation Complete!** The `models.gen.go` file now contains the generated column access methods.
 
-The generated `ngen.go` contains:
+The generated `models.gen.go` contains:
 
 ```go
 // Code generated using gormcngen. DO NOT EDIT.
@@ -166,16 +161,20 @@ The generated `ngen.go` contains:
 
 //go:build !gormcngen_generate
 
-// Generated from: ngen_test.go:20 -> models.TestGenerate
+// Generated from: models.gen_test.go:26 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
 
 func (c *Account) Columns() *AccountColumns {
+    return c.TableColumns(gormcnm.NewPlainDecoration())
+}
+
+func (c *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *AccountColumns {
     return &AccountColumns{
-        ID:       gormcnm.Cnm(c.ID, "id"),
-        Username: gormcnm.Cnm(c.Username, "username"),
-        Mailbox:  gormcnm.Cnm(c.Mailbox, "mailbox"),
-        Age:      gormcnm.Cnm(c.Age, "age"),
-        IsActive: gormcnm.Cnm(c.IsActive, "is_active"),
+        ID:       gormcnm.Cmn(c.ID, "id", decoration),
+        Username: gormcnm.Cmn(c.Username, "username", decoration),
+        Mailbox:  gormcnm.Cmn(c.Mailbox, "mailbox", decoration),
+        Age:      gormcnm.Cmn(c.Age, "age", decoration),
+        IsActive: gormcnm.Cmn(c.IsActive, "is_active", decoration),
     }
 }
 
@@ -206,39 +205,41 @@ err := db.Where(cls.Username.Eq("alice")).
          First(&account).Error
 ```
 
-### Advanced Usage
+### Generation Options
+
+The defaults fit gormrepo, so most projects use `NewOptions()` as is and set just the options that change:
+
+| Option                            | Default | Effect                                                                     |
+| --------------------------------- | ------- | -------------------------------------------------------------------------- |
+| `WithExportedColumns(bool)`       | `true`  | Exported `AccountColumns` / unexported `accountColumns`                    |
+| `WithRecvName(string)`            | `"c"`   | Recv name of `Columns()` and `TableColumns()`                              |
+| `WithTypeCheck(bool)`             | `true`  | Pass each field to `gormcnm.Cnm`, so a type mismatch fails at compile time |
+| `WithTableColumns(bool)`          | `true`  | Generate `TableColumns(decoration)`, which gormrepo needs                  |
+| `WithUseTagName(bool)`            | `false` | Name the fields through the `cnm` tag, e.g. Chinese field names            |
+| `WithTagKeyName(string)`          | `"cnm"` | Tag name that holds the field names                                        |
+| `WithExcludeUntaggedFields(bool)` | `false` | Skip fields without the tag                                                |
+| `WithEmbedColumnOperations(bool)` | `true`  | Embed `gormcnm.ColumnOperationClass`, giving `cls.Kw(...)` and the like    |
+| `WithMatchIgnoreExportable(bool)` | `true`  | Find the existing columns struct regardless of the case of its first rune  |
+| `WithColumnsMethod(bool)`         | `true`  | Add `Columns()` when the file does not have it yet                         |
+
+The configs take `WithDoNotEdit(bool)` (default `true`, the "DO NOT EDIT" heading), `WithGoBuildDirective(string)` / `WithNoBuildDirective()` and `WithGeneratedFromPos(string)`.
 
 ```go
-// Basic configuration (as in the bundled examples)
+// Chinese field names through the cnm tag, with a custom recv
 options := gormcngen.NewOptions().
-    WithColumnClassExportable(true).           // Generate exported ExampleColumns struct
-    WithEmbedColumnOperations(false)           // Don't embed operation methods
+    WithUseTagName(true).
+    WithRecvName("one")
 
-// Chinese field name support
-chineseOptions := gormcngen.NewOptions().
-    WithUseTagName(true).                      // Use cnm tag values as field names
-    WithTagKeyName("cnm").                     // Set 'cnm' as the tag name
-    WithColumnClassExportable(true)
-
-// Advanced features (from example6)
-advancedOptions := gormcngen.NewOptions().
-    WithColumnClassExportable(true).           // Exported struct names
-    WithColumnsMethodRecvName("one").          // Custom method argument
-    WithColumnsCheckFieldType(true).           // Type checking (recommended)
-    WithIsGenFuncTableColumns(true)            // Generate TableColumns function
-
-// Batch processing multiple models
-models := []interface{}{&Account{}, &Product{}, &Item{}, &Client{}}
-configs := gormcngen.NewConfigs(models, options, "models_gen.go")
-configs.WithIsGenPreventEdit(true)  // Add "DO NOT EDIT" headers to generated files
-configs.WithGeneratedFromPos(gormcngen.GetGenPosFuncMark(0))  // Show generation source location (default: show)
-configs.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // Add build directive (recommended)
+// Processing a batch of models
+models := []any{&Account{}, &Product{}, &Item{}, &Client{}}
+configs := gormcngen.NewConfigs(models, options, absPath)
+configs.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)
 configs.Gen()
 ```
 
 ## Build Directive (Solving Regeneration Problem)
 
-When GORM models change (e.g., a field is deleted/renamed), the generated code in `ngen.go` continues referencing the old field, causing compilation issues. This creates a "chicken and egg" situation: you can not run `TestGenerate` to regenerate the code because the project does not compile.
+When GORM models change (e.g., a field is deleted/renamed), the generated code in `models.gen.go` continues referencing the old field, causing compilation issues. This creates a "chicken and egg" situation: you can not run `TestGenerateModels` to regenerate the code because the project does not compile.
 
 ### The Solution
 
@@ -251,15 +252,15 @@ When GORM models change (e.g., a field is deleted/renamed), the generated code i
 This tells Go:
 
 - **Standard build** (`go build ./...`): The generated file compiles fine
-- **Regeneration** (`go test -tags=gormcngen_generate`): The generated file is **skipped**, allowing `TestGenerate` to run and regenerate the code
+- **Regeneration** (`go test -tags=gormcngen_generate`): The generated file is **skipped**, allowing `TestGenerateModels` to run and regenerate the code
 
 ### Usage
 
 **In the test file:**
 
 ```go
-//go:generate go test -run ^TestGenerate$ -tags=gormcngen_generate
-func TestGenerate(t *testing.T) {
+//go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
+func TestGenerateModels(t *testing.T) {
     // ... configuration ...
     cfg := gormcngen.NewConfigs(models, options, absPath)
     cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // Add this line
@@ -273,12 +274,12 @@ func TestGenerate(t *testing.T) {
 # This skips the outdated generated file and regenerates it
 go generate ./...
 # Same as:
-go test -run ^TestGenerate$ -tags=gormcngen_generate
+go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 ```
 
-### Recommendation
+### Default Setting
 
-Each example in this project uses `WithGoBuildDirective`. Though not required, we **recommend** adding it to avoid getting stuck when models change.
+The directive is on in the default options. Each example in this project writes `WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)` to show the setting. Use `WithNoBuildDirective()` to generate files without the build constraint.
 
 ---
 
@@ -359,38 +360,24 @@ This allows developers to write more readable code in native language while main
 
 ### Go Generate Integration
 
-Create a generation script:
+The `//go:generate` line above `TestGenerateModels` lets `go generate` regenerate the code, with the `gormcngen_generate` tag set. Put it in the Makefile so that one command regenerates each models package:
 
-**scripts/generate_columns.go:**
-
-```go
-package main
-
-import (
-    "github.com/yylego/gormcngen"
-    "project-name/models"
-)
-
-func main() {
-    models := []interface{}{&models.Account{}}
-    options := gormcngen.NewOptions()
-    configs := gormcngen.NewConfigs(models, options, "models/account_columns_gen.go")
-    configs.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)
-    configs.Gen()
-}
+```makefile
+generate:
+	@go generate ./...
 ```
 
-Then use in the target files:
+### File Layout
 
-```go
-//go:generate go run scripts/generate_columns.go
+Each models package keeps the same three files:
 
-type Account struct {
-    ID       uint   `gorm:"primaryKey"`
-    Username string `gorm:"uniqueIndex"`
-    Mailbox  string `gorm:"index"`
-}
-```
+| File                 | Content                                            |
+| -------------------- | -------------------------------------------------- |
+| `models.go`          | Table models, handwritten                          |
+| `models.gen_test.go` | `TestGenerateModels`, the generation logic         |
+| `models.gen.go`      | Generated column code, created as `package models` |
+
+Result rows that are not tables (such as join / aggregate results) go in `result.go`, `result.gen_test.go` (`TestGenerateResult`) and `result.gen.go`, using the same steps.
 
 ## 🔗 Using with gormrepo
 
@@ -430,9 +417,128 @@ err := repo.With(ctx, db).Updates(
 
 ---
 
+## Demos
+
+### Basic Lookup
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/yylego/gormcngen/internal/demos/demo1x/internal/models"
+	"github.com/yylego/must"
+	"github.com/yylego/neatjson/neatjsons"
+	"github.com/yylego/rese"
+	"github.com/yylego/zaplog"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func main() {
+	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
+	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Info),
+	}))
+	defer rese.F0(rese.P1(db.DB()).Close)
+
+	must.Done(db.AutoMigrate(&models.Student{}))
+	must.Done(db.Create([]*models.Student{
+		{Name: "Alice", Grade: 3},
+		{Name: "Bob", Grade: 2},
+	}).Error)
+
+	// The column names come from the struct and the values are type-checked
+	cls := (&models.Student{}).Columns()
+
+	var student models.Student
+	must.Done(db.Where(cls.Name.Eq("Bob")).Where(cls.Grade.Gte(2)).First(&student).Error)
+	// SELECT * FROM `students` WHERE name="Bob" AND grade>=2 ORDER BY `students`.`id` LIMIT 1
+	zaplog.SUG.Debug(neatjsons.S(student))
+
+	must.Done(db.Model(&student).Update(cls.Grade.Kv(3)).Error)
+	// UPDATE `students` SET `grade`=3 WHERE `id` = 2
+	zaplog.SUG.Debug(neatjsons.S(student))
+}
+```
+
+⬆️ **Source:** [Source](internal/demos/demo1x/main.go)
+
+### Join Lookup
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/yylego/gormcngen/internal/demos/demo2x/internal/models"
+	"github.com/yylego/gormcnm"
+	"github.com/yylego/must"
+	"github.com/yylego/neatjson/neatjsons"
+	"github.com/yylego/rese"
+	"github.com/yylego/zaplog"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func main() {
+	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
+	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Info),
+	}))
+	defer rese.F0(rese.P1(db.DB()).Close)
+
+	must.Done(db.AutoMigrate(&models.Student{}, &models.Score{}))
+	alice := &models.Student{Name: "Alice"}
+	bob := &models.Student{Name: "Bob"}
+	must.Done(db.Create([]*models.Student{alice, bob}).Error)
+	must.Done(db.Create([]*models.Score{
+		{StudentID: alice.ID, Subject: "Math", Points: 95},
+		{StudentID: alice.ID, Subject: "Art", Points: 55},
+		{StudentID: bob.ID, Subject: "Math", Points: 80},
+	}).Error)
+
+	// TableColumns() gives "students.name" and the like, and each alias points at a result column
+	student := &models.Student{}
+	studentColumns := student.TableColumns(gormcnm.NewTableDecoration(student.TableName()))
+	score := &models.Score{}
+	scoreColumns := score.TableColumns(gormcnm.NewTableDecoration(score.TableName()))
+	res := (&models.StudentScore{}).Columns()
+
+	var rows []*models.StudentScore
+	must.Done(db.Table(student.TableName()).
+		Select(studentColumns.Merge(
+			studentColumns.Name.AsName(res.StudentName),
+			scoreColumns.Subject.AsName(res.Subject),
+			scoreColumns.Points.AsName(res.Points),
+		)).
+		Joins(studentColumns.LEFTJOIN(score.TableName()).On(scoreColumns.StudentID.OnEq(studentColumns.ID))).
+		Where(scoreColumns.Points.Gte(60)).
+		Order(scoreColumns.Points.Desc()).
+		Scan(&rows).Error)
+	// SELECT students.name as student_name, scores.subject as subject, scores.points as points FROM `students`
+	// LEFT JOIN scores ON scores.student_id=students.id WHERE scores.points>=60 ORDER BY scores.points DESC
+	zaplog.SUG.Debug(neatjsons.S(rows))
+}
+```
+
+⬆️ **Source:** [Source](internal/demos/demo2x/main.go)
+
 ## Examples
 
-See [examples](internal/examples) and [demos](internal/demos) directories.
+From simple to complex, each one on its own topic:
+
+- [example1](internal/examples/example1): the basics, the generated columns next to GORM with column strings
+- [example2](internal/examples/example2): AND / OR conditions, ordering and updates
+- [example3](internal/examples/example3): Chinese field names through the `cnm` tag, with a custom recv name
+- [example4](internal/examples/example4): embedded structs and associations
+- [example5](internal/examples/example5): a join with `TableColumns()`, and the result row with generated columns too
 
 ## Related Projects
 

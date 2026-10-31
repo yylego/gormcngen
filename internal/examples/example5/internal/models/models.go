@@ -1,28 +1,32 @@
-// Package models defines the example GORM structs that the gormcngen demonstration uses
-// Auto contains Person and Example structs with standard GORM tags
-// Used to showcase basic column generation patterns
+// Package models holds the table structs and the result rows of example5, with the columns generated into models.gen.go and result.gen.go
 //
-// models 包为 gormcngen 演示提供示例 GORM 模型定义
-// 自动包含带有标准 GORM 标签的 Person 和 Example 结构体
-// 用于展示基本的列生成模式
+// models 包存放 example5 的数据表模型和结果行，它们的列定义分别生成到 models.gen.go 和 result.gen.go
 package models
 
-import (
-	"time"
-)
-
-type Person struct {
-	ID        int32  `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
-	Name      string `gorm:"not null,type:text"`
-	BirthDate string
-	Enrolled  bool
-	CreatedAt time.Time `gorm:"autoCreateTime"`
-	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+// Student is a handwritten table struct
+// Student 是手写的数据表模型
+type Student struct {
+	ID   uint
+	Name string
 }
 
-type Example struct {
-	ID        int32     `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
-	Name      string    `gorm:"not null,type:text"`
-	CreatedAt time.Time `gorm:"autoCreateTime"`
-	UpdatedAt time.Time `gorm:"autoUpdateTime"`
+// TableName gives the table name, TableColumns() puts it in front of each column in joins
+// TableName 给出表名，连表时 TableColumns() 把它加在每一列前面
+func (*Student) TableName() string {
+	return "students"
+}
+
+// Score is a handwritten table struct
+// Score 是手写的数据表模型
+type Score struct {
+	ID        uint
+	StudentID uint
+	Subject   string
+	Points    int
+}
+
+// TableName gives the table name, TableColumns() puts it in front of each column in joins
+// TableName 给出表名，连表时 TableColumns() 把它加在每一列前面
+func (*Score) TableName() string {
+	return "scores"
 }

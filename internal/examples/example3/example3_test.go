@@ -1,37 +1,24 @@
-// Package example3 demonstrates SQL keyword column name handling
-// Shows safe escaping of reserved words like CREATE, SELECT, UPDATE, DELETE
-// Used to showcase SafeCnm method and SQL keyword protection
+// Package example3 shows Chinese field names in the columns struct, through the cnm tag, and through the struct itself
 //
-// example3 演示 SQL 关键字列名处理
-// 展示 CREATE、SELECT、UPDATE、DELETE 等保留字的安全转义
-// 用于展示 SafeCnm 方法和 SQL 关键字保护
+// example3 演示列结构体里的中文字段名，可以来自 cnm 标签，也可以直接来自模型
 package example3
 
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/done"
 	"github.com/yylego/gormcngen/internal/examples/example3/internal/models"
-	"github.com/yylego/neatjson/neatjsons"
 	"github.com/yylego/rese"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-// Shared database instance in the SQL keyword handling tests
-// 用于 SQL 关键字处理测试的全局数据库实例
 var caseDB *gorm.DB
 
-// TestMain sets up the database to test SQL keyword columns
-// Creates test data with SQL reserved word field names
-//
-// TestMain 为 SQL 关键字列测试设置数据库
-// 创建带有 SQL 保留字字段名的测试数据
 func TestMain(m *testing.M) {
 	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
 	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
@@ -39,36 +26,38 @@ func TestMain(m *testing.M) {
 	}))
 	defer rese.F0(rese.P1(db.DB()).Close)
 
-	done.Done(db.AutoMigrate(&models.Example{}))
-	done.Done(db.Save(&models.Example{
-		ID:        0,
-		Name:      "abc",
-		Create:    "e",
-		Select:    "f",
-		Update:    "g",
-		Delete:    "h",
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+	done.Done(db.AutoMigrate(&models.Class{}, &models.Student{}))
+	done.Done(db.Create([]*models.Class{
+		{V班级编码: "C1", V班级名称: "一班"},
+		{V班级编码: "C2", V班级名称: "二班"},
+	}).Error)
+	done.Done(db.Create([]*models.Student{
+		{Name: "张三", ClassCode: "C1"},
+		{Name: "李四", ClassCode: "C1"},
+		{Name: "王五", ClassCode: "C2"},
 	}).Error)
 
 	caseDB = db
 	m.Run()
 }
 
-// TestSelect demonstrates handling SQL keyword column names with escaping
-// Uses SafeCnm to escape reserved words like CREATE, SELECT, UPDATE, DELETE
-//
-// TestSelect 演示安全处理 SQL 关键字列名
-// 使用 SafeCnm 正确转义 CREATE、SELECT、UPDATE、DELETE 等保留字
-func TestSelect(t *testing.T) {
-	var one models.Example
-	c := one.Columns()
-	require.NoError(t, caseDB.Where(c.Name.Eq("abc")).
-		Where(c.Create.SafeCnm("``").Eq("e")).
-		Where(c.Select.SafeCnm("``").Eq("f")).
-		Where(c.Update.SafeCnm("``").Eq("g")).
-		Where(c.Delete.SafeCnm("``").Eq("h")).
-		First(&one).Error)
-	require.Equal(t, "abc", one.Name)
-	t.Log(neatjsons.S(one))
+// TestChineseNames finds the class through its name, then its students through the class code, using Chinese column fields alone
+// TestChineseNames 按班级名称找到班级，再按班级编码找到学生，全程只用中文列字段
+func TestChineseNames(t *testing.T) {
+	var class models.Class
+	classColumns := class.Columns()
+	require.NoError(t, caseDB.Where(classColumns.V班级名称.Eq("一班")).First(&class).Error)
+	require.Equal(t, "C1", class.V班级编码)
+
+	var students []*models.Student
+	studentColumns := (&models.Student{}).Columns()
+	require.NoError(t, caseDB.Where(studentColumns.V班级编码.Eq(class.V班级编码)).Order(studentColumns.V学号.Asc()).Find(&students).Error)
+	require.Len(t, students, 2)
+	require.Equal(t, "张三", students[0].Name)
+	require.Equal(t, "李四", students[1].Name)
+
+	// The Chinese names are just field names, the column names remain as in the database
+	// 中文名只是字段名，列名仍是数据库里的名字
+	require.Equal(t, "class_code", studentColumns.V班级编码.Name())
+	require.Equal(t, "class_name", classColumns.V班级名称.Name())
 }

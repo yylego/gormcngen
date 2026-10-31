@@ -1,66 +1,32 @@
-// Package models: advanced GORM struct examples of the demo2 application
-// Contains GORM models demonstrating custom table naming and column generation
-// Shows integration with gormcnm to get type-safe database operations in clean architecture
+// Package models holds the table structs and the result rows of demo2x, with the columns generated into models.gen.go and result.gen.go
 //
-// models: demo2 应用程序的高级 GORM 模型示例
-// 包含演示自定义表命名和列生成的 GORM 模型
-// 在清晰架构中展示与 gormcnm 的集成以进行类型安全的数据库操作
+// models 包存放 demo2x 的数据表模型和结果行，它们的列定义分别生成到 models.gen.go 和 result.gen.go
 package models
 
-import "github.com/yylego/gormcnm"
-
-type Account struct {
+// Student is a handwritten table struct
+// Student 是手写的数据表模型
+type Student struct {
 	ID   uint
 	Name string
 }
 
-func (*Account) TableName() string {
-	return "accounts"
+// TableName gives the table name, TableColumns() puts it in front of each column in joins
+// TableName 给出表名，连表时 TableColumns() 把它加在每一列前面
+func (*Student) TableName() string {
+	return "students"
 }
 
-func (*Account) Columns() *AccountColumns {
-	return &AccountColumns{
-		// Auto-generated: column names and types mapping. DO NOT EDIT. // 自动生成：列名和类型映射。请勿编辑。
-		ID:   "id",
-		Name: "name",
-	}
+// Score is a handwritten table struct
+// Score 是手写的数据表模型
+type Score struct {
+	ID        uint
+	StudentID uint
+	Subject   string
+	Points    int
 }
 
-type AccountColumns struct {
-	// Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
-	gormcnm.ColumnOperationClass
-	// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
-	ID   gormcnm.ColumnName[uint]
-	Name gormcnm.ColumnName[string]
-}
-
-type Purchase struct {
-	ID          uint
-	AccountID   uint
-	ProductName string
-	Amount      float64
-}
-
-func (*Purchase) TableName() string {
-	return "purchases"
-}
-
-func (*Purchase) Columns() *PurchaseColumns {
-	return &PurchaseColumns{
-		// Auto-generated: column names and types mapping. DO NOT EDIT. // 自动生成：列名和类型映射。请勿编辑。
-		ID:          "id",
-		AccountID:   "account_id",
-		ProductName: "product_name",
-		Amount:      "amount",
-	}
-}
-
-type PurchaseColumns struct {
-	// Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
-	gormcnm.ColumnOperationClass
-	// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
-	ID          gormcnm.ColumnName[uint]
-	AccountID   gormcnm.ColumnName[uint]
-	ProductName gormcnm.ColumnName[string]
-	Amount      gormcnm.ColumnName[float64]
+// TableName gives the table name, TableColumns() puts it in front of each column in joins
+// TableName 给出表名，连表时 TableColumns() 把它加在每一列前面
+func (*Score) TableName() string {
+	return "scores"
 }

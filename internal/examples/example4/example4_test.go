@@ -1,10 +1,6 @@
-// Package example4 demonstrates Chinese column name support and cnm tag usage
-// Shows type-safe Chinese column references and multi-language field names
-// Used to showcase native language column naming and joined queries
+// Package example4 shows embedded structs and associations: the embedded fields get columns, the associations get skipped
 //
-// example4 演示中文列名支持和 cnm 标签使用
-// 展示类型安全的中文列引用和多语言字段名
-// 用于展示原生语言列命名和关联查询
+// example4 演示嵌入结构体和关联字段：嵌入的字段生成列，关联字段不生成
 package example4
 
 import (
@@ -15,22 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/done"
 	"github.com/yylego/gormcngen/internal/examples/example4/internal/models"
-	"github.com/yylego/neatjson/neatjsons"
 	"github.com/yylego/rese"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-// Shared database instance in the Chinese column name tests
-// 用于中文列名测试的全局数据库实例
 var caseDB *gorm.DB
 
-// TestMain sets up database with Chinese column names and test data
-// Creates students and classes with Chinese field names as test data
-//
-// TestMain 为中文列名和测试数据设置数据库
-// 创建带有中文字段名的学生和班级数据进行测试
 func TestMain(m *testing.M) {
 	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
 	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
@@ -38,101 +26,46 @@ func TestMain(m *testing.M) {
 	}))
 	defer rese.F0(rese.P1(db.DB()).Close)
 
-	done.Done(db.AutoMigrate(
-		&models.Student{},
-		&models.Class{},
-	))
-	done.Done(db.Save(&models.Class{
-		V班级编码: "LOVE",
-		V班级名称: "情侣恋爱班级",
-		V班主任名: "月老",
-	}).Error)
-	done.Done(db.Save(&models.Class{
-		V班级编码: "HANDSOME",
-		V班级名称: "型男明星班级",
-		V班主任名: "玉帝",
-	}).Error)
-
-	done.Done(db.Save(&models.Student{
-		ClassCode: "LOVE",
-		Num:       0,
-		Name:      "杨亦乐",
-		Track:     models.Science,
-		BornDate:  "1990-08-08",
-	}).Error)
-	done.Done(db.Save(&models.Student{
-		ClassCode: "LOVE",
-		Num:       0,
-		Name:      "刘亦菲",
-		Track:     models.Arts,
-		BornDate:  "1987-08-25",
-	}).Error)
-	done.Done(db.Save(&models.Student{
-		ClassCode: "HANDSOME",
-		Num:       0,
-		Name:      "古天乐",
-		Track:     models.Science,
-		BornDate:  "1970-10-21",
+	done.Done(db.AutoMigrate(&models.Coach{}, &models.Course{}))
+	done.Done(db.Create([]*models.Coach{
+		{Name: "Wang", Contact: models.Contact{Phone: "1001", Mailbox: "wang@campus.edu"}, Courses: []*models.Course{{Title: "Running"}, {Title: "Swimming"}}},
+		{Name: "Zhao", Contact: models.Contact{Phone: "1002", Mailbox: "zhao@campus.edu"}, Courses: []*models.Course{{Title: "Chess"}}},
 	}).Error)
 
 	caseDB = db
 	m.Run()
 }
 
-// TestSelect demonstrates a basic search with Chinese column names
-// Uses type-safe Chinese column references in database operations
-//
-// TestSelect 演示使用中文列名的基本查询
-// 使用类型安全的中文列引用进行数据库操作
-func TestSelect(t *testing.T) {
-	var one models.Student
-	c := one.Columns()
-	require.NoError(t, caseDB.Where(c.V名字.Eq("杨亦乐")).First(&one).Error)
-	require.Equal(t, "杨亦乐", one.Name)
-	t.Log(neatjsons.S(one))
+// TestEmbeddedFields finds a coach through a column of the named embedded struct, with soft delete working as in GORM
+// TestEmbeddedFields 用具名嵌入结构体里的列找教练，软删除照 GORM 的方式生效
+func TestEmbeddedFields(t *testing.T) {
+	cls := (&models.Coach{}).Columns()
+	require.Equal(t, "contact_phone", cls.ContactPhone.Name())
+	require.Equal(t, "deleted_at", cls.DeletedAt.Name())
+
+	var coach models.Coach
+	require.NoError(t, caseDB.Where(cls.ContactPhone.Eq("1002")).First(&coach).Error)
+	require.Equal(t, "Zhao", coach.Name)
+
+	// gorm.Model brings soft delete, a deleted coach drops out of the default scope
+	// gorm.Model 带来软删除，删掉的教练不再出现在默认查询里
+	require.NoError(t, caseDB.Delete(&coach).Error)
+	require.ErrorIs(t, caseDB.Where(cls.ContactPhone.Eq("1002")).First(&models.Coach{}).Error, gorm.ErrRecordNotFound)
+	require.NoError(t, caseDB.Unscoped().Where(cls.ContactPhone.Eq("1002")).First(&models.Coach{}).Error)
 }
 
-// TestSelect_x2x demonstrates a multi-condition search with Chinese columns
-// Uses multiple WHERE conditions with Chinese field names and enum values
-//
-// TestSelect_x2x 演示使用中文列的多条件查询
-// 使用多个 WHERE 条件和中文字段名及枚举值
-func TestSelect_x2x(t *testing.T) {
-	var one models.Student
-	c := one.Columns()
-	require.NoError(t, caseDB.Where(c.V名字.Eq("刘亦菲")).Where(c.V科类.Eq(models.Arts)).First(&one).Error)
-	require.Equal(t, "刘亦菲", one.Name)
-	t.Log(neatjsons.S(one))
-}
+// TestAssociations loads the courses through the GORM association, which has no column in the coaches table
+// TestAssociations 经由 GORM 的关联加载课程，这个关联字段在教练表里没有对应的列
+func TestAssociations(t *testing.T) {
+	coachColumns := (&models.Coach{}).Columns()
+	courseColumns := (&models.Course{}).Columns()
 
-// TestSelect_x3x demonstrates record not found scenario with Chinese columns
-// Tests the failure path when the conditions match no records
-//
-// TestSelect_x3x 演示使用中文列的记录不存在场景
-// 测试当查询条件不匹配任何记录时的错误处理
-func TestSelect_x3x(t *testing.T) {
-	var one models.Student
-	c := one.Columns()
-	err := caseDB.Where(c.V名字.Eq("古天乐")).Where(c.V科类.Eq(models.Arts)).First(&one).Error
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
-}
+	var coach models.Coach
+	require.NoError(t, caseDB.Preload("Courses", func(db *gorm.DB) *gorm.DB {
+		return db.Order(courseColumns.Title.Asc())
+	}).Where(coachColumns.Name.Eq("Wang")).First(&coach).Error)
 
-// TestSelect_x4x demonstrates complex joined queries with Chinese columns
-// Shows class and student association queries using Chinese field names
-//
-// TestSelect_x4x 演示使用中文列的复杂关联查询
-// 展示使用中文字段名查询班级及其关联学生
-func TestSelect_x4x(t *testing.T) {
-	var classLove models.Class
-	if c := classLove.Columns(); c.OK() {
-		require.NoError(t, caseDB.Where(c.V班级编码.Eq("LOVE")).First(&classLove).Error)
-	}
-	t.Log(neatjsons.S(classLove))
-
-	var students []*models.Student
-	if c := new(models.Student).Columns(); c.OK() {
-		require.NoError(t, caseDB.Where(c.V班级编码.Eq(classLove.V班级编码)).Find(&students).Error)
-		require.Len(t, students, 2)
-	}
-	t.Log(neatjsons.S(students))
+	require.Len(t, coach.Courses, 2)
+	require.Equal(t, "Running", coach.Courses[0].Title)
+	require.Equal(t, "Swimming", coach.Courses[1].Title)
 }

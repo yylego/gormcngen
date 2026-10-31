@@ -3,43 +3,53 @@
 
 //go:build !gormcngen_generate
 
-// Generated from: ngen_test.go:32 -> models.TestGenerate
+// Generated from: models.gen_test.go:19 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
 
 package models
 
 import "github.com/yylego/gormcnm"
 
-func (T *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *AccountColumns {
-	return &AccountColumns{
+func (c *Student) Columns() *StudentColumns {
+	return c.TableColumns(gormcnm.NewPlainDecoration())
+}
+
+func (c *Student) TableColumns(decoration gormcnm.ColumnNameDecoration) *StudentColumns {
+	return &StudentColumns{
 		// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。
-		V主键: gormcnm.Cmn(T.ID, "id", decoration),
-		V名字: gormcnm.Cmn(T.Name, "name", decoration),
+		ID:   gormcnm.Cmn(c.ID, "id", decoration),
+		Name: gormcnm.Cmn(c.Name, "name", decoration),
 	}
 }
 
-type AccountColumns struct {
+type StudentColumns struct {
 	// Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
 	gormcnm.ColumnOperationClass
 	// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
-	V主键 gormcnm.ColumnName[uint]
-	V名字 gormcnm.ColumnName[string]
+	ID   gormcnm.ColumnName[uint]
+	Name gormcnm.ColumnName[string]
 }
 
-func (T *Purchase) TableColumns(decoration gormcnm.ColumnNameDecoration) *PurchaseColumns {
-	return &PurchaseColumns{
+func (c *Score) Columns() *ScoreColumns {
+	return c.TableColumns(gormcnm.NewPlainDecoration())
+}
+
+func (c *Score) TableColumns(decoration gormcnm.ColumnNameDecoration) *ScoreColumns {
+	return &ScoreColumns{
 		// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。
-		V订单主键: gormcnm.Cmn(T.ID, "id", decoration),
-		V用户主键: gormcnm.Cmn(T.AccountID, "account_id", decoration),
-		V订单金额: gormcnm.Cmn(T.Amount, "amount", decoration),
+		ID:        gormcnm.Cmn(c.ID, "id", decoration),
+		StudentID: gormcnm.Cmn(c.StudentID, "student_id", decoration),
+		Subject:   gormcnm.Cmn(c.Subject, "subject", decoration),
+		Points:    gormcnm.Cmn(c.Points, "points", decoration),
 	}
 }
 
-type PurchaseColumns struct {
+type ScoreColumns struct {
 	// Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
 	gormcnm.ColumnOperationClass
 	// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
-	V订单主键 gormcnm.ColumnName[uint]
-	V用户主键 gormcnm.ColumnName[uint]
-	V订单金额 gormcnm.ColumnName[float64]
+	ID        gormcnm.ColumnName[uint]
+	StudentID gormcnm.ColumnName[uint]
+	Subject   gormcnm.ColumnName[string]
+	Points    gormcnm.ColumnName[int]
 }

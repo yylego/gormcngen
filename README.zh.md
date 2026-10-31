@@ -92,10 +92,10 @@ type Account struct {
 
 ```bash
 # 创建用于存放生成代码的目标文件，包含 package 声明
-echo "package models" > internal/models/ngen.go
+echo "package models" > internal/models/models.gen.go
 
 # 创建包含生成逻辑的测试文件，包含 package 声明
-echo "package models" > internal/models/ngen_test.go
+echo "package models" > internal/models/models.gen_test.go
 ```
 
 ### 4. 编写生成逻辑
@@ -104,7 +104,7 @@ echo "package models" > internal/models/ngen_test.go
 
 **注意**: 在 Go 中，使用测试文件生成源代码是一种常见的做法。
 
-创建 `internal/models/ngen_test.go`：
+创建 `internal/models/models.gen_test.go`：
 
 ```go
 package models
@@ -117,28 +117,23 @@ import (
     "github.com/yylego/runpath/runtestpath"
 )
 
-//go:generate go test -run ^TestGenerate$ -tags=gormcngen_generate
-func TestGenerate(t *testing.T) {
-    // 获取目标文件的绝对路径（ngen.go）
+//go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
+func TestGenerateModels(t *testing.T) {
+    // 获取目标文件的绝对路径（models.gen.go）
     absPath := osmustexist.FILE(runtestpath.SrcPath(t))
     t.Log(absPath)
 
-    // 配置生成选项
-    options := gormcngen.NewOptions().
-        WithColumnClassExportable(true).
-        WithColumnsMethodRecvName("c").
-        WithColumnsCheckFieldType(true)
+    // 默认选项适配 gormrepo：导出的 AccountColumns、接收者 "c"、类型检查和 TableColumns()
+    options := gormcngen.NewOptions()
 
     // 定义要处理的模型
-    models := []interface{}{
-		&Account{},
-	}
+    models := []any{
+        &Account{},
+    }
 
     // 创建配置并执行生成
     cfg := gormcngen.NewConfigs(models, options, absPath)
-    cfg.WithIsGenPreventEdit(true)  // 添加"请勿编辑"警告头部 (默认: true)
-    cfg.WithGeneratedFromPos(gormcngen.GetGenPosFuncMark(0))  // 显示生成源位置 (默认: show)
-    cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // 添加构建指令，解决重新生成问题
+    cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // 这是默认值，写出来是为了让人看见
     cfg.Gen()
 }
 ```
@@ -156,9 +151,9 @@ cd internal/models
 go test -v ./...
 ```
 
-🎉 **生成完成！** 您的 `ngen.go` 文件现在包含了生成的列访问方法。
+🎉 **生成完成！** 您的 `models.gen.go` 文件现在包含了生成的列访问方法。
 
-生成的 `ngen.go` 将包含：
+生成的 `models.gen.go` 将包含：
 
 ```go
 // Code generated using gormcngen. DO NOT EDIT.
@@ -166,16 +161,20 @@ go test -v ./...
 
 //go:build !gormcngen_generate
 
-// Generated from: ngen_test.go:20 -> models.TestGenerate
+// Generated from: models.gen_test.go:26 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
 
 func (c *Account) Columns() *AccountColumns {
+    return c.TableColumns(gormcnm.NewPlainDecoration())
+}
+
+func (c *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *AccountColumns {
     return &AccountColumns{
-        ID:       gormcnm.Cnm(c.ID, "id"),
-        Username: gormcnm.Cnm(c.Username, "username"),
-        Mailbox:  gormcnm.Cnm(c.Mailbox, "mailbox"),
-        Age:      gormcnm.Cnm(c.Age, "age"),
-        IsActive: gormcnm.Cnm(c.IsActive, "is_active"),
+        ID:       gormcnm.Cmn(c.ID, "id", decoration),
+        Username: gormcnm.Cmn(c.Username, "username", decoration),
+        Mailbox:  gormcnm.Cmn(c.Mailbox, "mailbox", decoration),
+        Age:      gormcnm.Cmn(c.Age, "age", decoration),
+        IsActive: gormcnm.Cmn(c.IsActive, "is_active", decoration),
     }
 }
 
@@ -206,39 +205,41 @@ err := db.Where(cls.Username.Eq("alice")).
          First(&account).Error
 ```
 
-### 高级用法
+### 生成选项
+
+默认值适配 gormrepo，大多数项目直接用 `NewOptions()`，只设置跟默认不一样的选项：
+
+| 选项                              | 默认值  | 作用                                                               |
+| --------------------------------- | ------- | ------------------------------------------------------------------ |
+| `WithExportedColumns(bool)`       | `true`  | 导出的 `AccountColumns`，或不导出的 `accountColumns`               |
+| `WithRecvName(string)`            | `"c"`   | `Columns()` 和 `TableColumns()` 的接收者名称                       |
+| `WithTypeCheck(bool)`             | `true`  | 把每个字段传给 `gormcnm.Cnm`，类型对不上编译就报错                 |
+| `WithTableColumns(bool)`          | `true`  | 生成 `TableColumns(decoration)`，gormrepo 需要它                   |
+| `WithUseTagName(bool)`            | `false` | 用 `cnm` 标签给字段命名，如中文字段名                              |
+| `WithTagKeyName(string)`          | `"cnm"` | 存放字段名的标签键                                                 |
+| `WithExcludeUntaggedFields(bool)` | `false` | 跳过没有标签的字段                                                 |
+| `WithEmbedColumnOperations(bool)` | `true`  | 嵌入 `gormcnm.ColumnOperationClass`，以便使用 `cls.Kw(...)` 等方法 |
+| `WithMatchIgnoreExportable(bool)` | `true`  | 查找已有的列结构体时忽略首字母大小写                               |
+| `WithColumnsMethod(bool)`         | `true`  | 文件里还没有 `Columns()` 时新增                                    |
+
+配置还支持 `WithDoNotEdit(bool)`（默认 `true`，即"请勿编辑"文件头）、`WithGoBuildDirective(string)` / `WithNoBuildDirective()` 和 `WithGeneratedFromPos(string)`。
 
 ```go
-// 基础配置（匹配内部示例）
+// 用 cnm 标签起中文字段名，并自定义接收者名称
 options := gormcngen.NewOptions().
-    WithColumnClassExportable(true).           // 生成导出的 ExampleColumns 结构体
-    WithEmbedColumnOperations(false)           // 不嵌入操作方法
-
-// 中文字段名支持
-chineseOptions := gormcngen.NewOptions().
-    WithUseTagName(true).                      // 使用 cnm 标签值作为字段名
-    WithTagKeyName("cnm").                     // 指定 'cnm' 作为标签键
-    WithColumnClassExportable(true)
-
-// 高级功能（来自 example6）
-advancedOptions := gormcngen.NewOptions().
-    WithColumnClassExportable(true).           // 导出结构体名称
-    WithColumnsMethodRecvName("one").          // 自定义接收器名称
-    WithColumnsCheckFieldType(true).           // 类型检查（推荐）
-    WithIsGenFuncTableColumns(true)            // 生成 TableColumns 函数
+    WithUseTagName(true).
+    WithRecvName("one")
 
 // 批量处理多个模型
-models := []interface{}{&Account{}, &Product{}, &Item{}, &Client{}}
-configs := gormcngen.NewConfigs(models, options, "models_gen.go")
-configs.WithIsGenPreventEdit(true)  // 为生成的文件添加"请勿编辑"头部
-configs.WithGeneratedFromPos(gormcngen.GetGenPosFuncMark(0))  // 显示生成源位置 (默认: show)
-configs.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // 添加构建指令（推荐）
+models := []any{&Account{}, &Product{}, &Item{}, &Client{}}
+configs := gormcngen.NewConfigs(models, options, absPath)
+configs.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)
 configs.Gen()
 ```
 
 ## 构建指令（解决重新生成问题）
 
-当你修改 GORM 模型（如删除或重命名字段）时，`ngen.go` 中的生成代码仍然引用旧字段，导致编译错误。这会造成"先有鸡还是先有蛋"的问题：你无法运行 `TestGenerate` 重新生成代码，因为项目无法编译通过。
+当你修改 GORM 模型（如删除或重命名字段）时，`models.gen.go` 中的生成代码仍然引用旧字段，导致编译错误。这会造成"先有鸡还是先有蛋"的问题：你无法运行 `TestGenerateModels` 重新生成代码，因为项目无法编译通过。
 
 ### 解决方案
 
@@ -251,15 +252,15 @@ configs.Gen()
 这会告诉 Go：
 
 - **标准编译** (`go build ./...`)：生成文件正常编译
-- **重新生成** (`go test -tags=gormcngen_generate`)：生成文件被**跳过**，允许 `TestGenerate` 运行并重新生成代码
+- **重新生成** (`go test -tags=gormcngen_generate`)：生成文件被**跳过**，允许 `TestGenerateModels` 运行并重新生成代码
 
 ### 使用方法
 
 **在测试文件中：**
 
 ```go
-//go:generate go test -run ^TestGenerate$ -tags=gormcngen_generate
-func TestGenerate(t *testing.T) {
+//go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
+func TestGenerateModels(t *testing.T) {
     // ... 配置 ...
     cfg := gormcngen.NewConfigs(models, options, absPath)
     cfg.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)  // 添加这一行
@@ -273,12 +274,12 @@ func TestGenerate(t *testing.T) {
 # 跳过过时的生成文件并重新生成
 go generate ./...
 # 等价于：
-go test -run ^TestGenerate$ -tags=gormcngen_generate
+go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 ```
 
-### 推荐
+### 默认设置
 
-本项目所有示例都使用了 `WithGoBuildDirective`。虽然非强制要求，但我们**推荐**始终添加它，以避免模型变更时陷入困境。
+这条构建指令默认开启。本项目的示例仍然显式写上 `WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)`，让读者看清这项设置。不需要构建约束时用 `WithNoBuildDirective()` 关闭。
 
 ---
 
@@ -359,38 +360,24 @@ fmt.Println("找到产品:", product.Name)
 
 ### Go Generate 集成
 
-创建生成脚本：
+`TestGenerateModels` 上方的 `//go:generate` 行让 `go generate` 带上 `gormcngen_generate` 标签重新生成代码。把它写进 Makefile，一条命令就能重新生成所有 models 包：
 
-**scripts/generate_columns.go:**
-
-```go
-package main
-
-import (
-    "github.com/yylego/gormcngen"
-    "project-name/models"
-)
-
-func main() {
-    models := []interface{}{&models.Account{}}
-    options := gormcngen.NewOptions()
-    configs := gormcngen.NewConfigs(models, options, "models/account_columns_gen.go")
-    configs.WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)
-    configs.Gen()
-}
+```makefile
+generate:
+	@go generate ./...
 ```
 
-然后在模型文件中使用：
+### 文件布局
 
-```go
-//go:generate go run scripts/generate_columns.go
+每个 models 包固定三个文件：
 
-type Account struct {
-    ID       uint   `gorm:"primaryKey"`
-    Username string `gorm:"uniqueIndex"`
-    Mailbox  string `gorm:"index"`
-}
-```
+| 文件                 | 内容                                             |
+| -------------------- | ------------------------------------------------ |
+| `models.go`          | 表模型，手写                                     |
+| `models.gen_test.go` | `TestGenerateModels`，生成逻辑                   |
+| `models.gen.go`      | 生成的列代码，先建成只有 `package models` 的文件 |
+
+不是表的结果行（如连表、聚合查询的结果）放在 `result.go`、`result.gen_test.go`（`TestGenerateResult`）和 `result.gen.go`，步骤相同。
 
 ## 🔗 配合 gormrepo 使用
 
@@ -430,9 +417,128 @@ err := repo.With(ctx, db).Updates(
 
 ---
 
+## 演示程序
+
+### 基础查询
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/yylego/gormcngen/internal/demos/demo1x/internal/models"
+	"github.com/yylego/must"
+	"github.com/yylego/neatjson/neatjsons"
+	"github.com/yylego/rese"
+	"github.com/yylego/zaplog"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func main() {
+	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
+	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Info),
+	}))
+	defer rese.F0(rese.P1(db.DB()).Close)
+
+	must.Done(db.AutoMigrate(&models.Student{}))
+	must.Done(db.Create([]*models.Student{
+		{Name: "Alice", Grade: 3},
+		{Name: "Bob", Grade: 2},
+	}).Error)
+
+	// 列名来自模型，值有类型检查
+	cls := (&models.Student{}).Columns()
+
+	var student models.Student
+	must.Done(db.Where(cls.Name.Eq("Bob")).Where(cls.Grade.Gte(2)).First(&student).Error)
+	// SELECT * FROM `students` WHERE name="Bob" AND grade>=2 ORDER BY `students`.`id` LIMIT 1
+	zaplog.SUG.Debug(neatjsons.S(student))
+
+	must.Done(db.Model(&student).Update(cls.Grade.Kv(3)).Error)
+	// UPDATE `students` SET `grade`=3 WHERE `id` = 2
+	zaplog.SUG.Debug(neatjsons.S(student))
+}
+```
+
+⬆️ **源码：** [源码](internal/demos/demo1x/main.go)
+
+### 连表查询
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/yylego/gormcngen/internal/demos/demo2x/internal/models"
+	"github.com/yylego/gormcnm"
+	"github.com/yylego/must"
+	"github.com/yylego/neatjson/neatjsons"
+	"github.com/yylego/rese"
+	"github.com/yylego/zaplog"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func main() {
+	dsn := fmt.Sprintf("file:db-%s?mode=memory&cache=shared", uuid.New().String())
+	db := rese.P1(gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Info),
+	}))
+	defer rese.F0(rese.P1(db.DB()).Close)
+
+	must.Done(db.AutoMigrate(&models.Student{}, &models.Score{}))
+	alice := &models.Student{Name: "Alice"}
+	bob := &models.Student{Name: "Bob"}
+	must.Done(db.Create([]*models.Student{alice, bob}).Error)
+	must.Done(db.Create([]*models.Score{
+		{StudentID: alice.ID, Subject: "Math", Points: 95},
+		{StudentID: alice.ID, Subject: "Art", Points: 55},
+		{StudentID: bob.ID, Subject: "Math", Points: 80},
+	}).Error)
+
+	// TableColumns() 给出 "students.name" 这样带表名的列，每个别名都指向结果行的列
+	student := &models.Student{}
+	studentColumns := student.TableColumns(gormcnm.NewTableDecoration(student.TableName()))
+	score := &models.Score{}
+	scoreColumns := score.TableColumns(gormcnm.NewTableDecoration(score.TableName()))
+	res := (&models.StudentScore{}).Columns()
+
+	var rows []*models.StudentScore
+	must.Done(db.Table(student.TableName()).
+		Select(studentColumns.Merge(
+			studentColumns.Name.AsName(res.StudentName),
+			scoreColumns.Subject.AsName(res.Subject),
+			scoreColumns.Points.AsName(res.Points),
+		)).
+		Joins(studentColumns.LEFTJOIN(score.TableName()).On(scoreColumns.StudentID.OnEq(studentColumns.ID))).
+		Where(scoreColumns.Points.Gte(60)).
+		Order(scoreColumns.Points.Desc()).
+		Scan(&rows).Error)
+	// SELECT students.name as student_name, scores.subject as subject, scores.points as points FROM `students`
+	// LEFT JOIN scores ON scores.student_id=students.id WHERE scores.points>=60 ORDER BY scores.points DESC
+	zaplog.SUG.Debug(neatjsons.S(rows))
+}
+```
+
+⬆️ **源码：** [源码](internal/demos/demo2x/main.go)
+
 ## 示例
 
-查看 [examples](internal/examples) 和 [demos](internal/demos) 目录。
+从简单到复杂，每个例子只讲一件事：
+
+- [example1](internal/examples/example1)：基础用法，生成的列与用字符串写列名的 GORM 写法对比
+- [example2](internal/examples/example2)：AND / OR 条件、排序和更新
+- [example3](internal/examples/example3)：用 `cnm` 标签起中文字段名，并自定义接收者名称
+- [example4](internal/examples/example4)：嵌入结构体和关联字段
+- [example5](internal/examples/example5)：用 `TableColumns()` 连表查询，结果行同样有生成的列定义
 
 ## 关联项目
 

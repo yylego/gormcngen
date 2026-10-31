@@ -34,25 +34,14 @@ func ConvertToUnexportable(s string) string {
 	return string(runes)
 }
 
-// IsExportable checks if a name is exportable (starts with uppercase)
-// Returns true if the first rune is uppercase, else false
-// Used to determine status of generated structs and methods
-//
-// IsExportable 检查标识符是否可导出（以大写字母开头）
-// 如果第一个字符是大写返回 true，否则返回 false
-// 用于确定生成的结构体和方法的可见性
-func IsExportable(name string) bool {
-	return unicode.IsUpper(([]rune(name))[0])
-}
-
-// SwitchToggleExportable toggles the exportable status of a name
+// ToggleExportable toggles the exportable status of a name
 // Converts an uppercase first rune to lowercase and vice versa
 // Used to find alternative struct names during AST analysis
 //
-// SwitchToggleExportable 切换标识符的可导出性
+// ToggleExportable 切换标识符的可导出性
 // 将大写第一个字符转换为小写，反之亦然
 // 用于在 AST 分析过程中查找替代结构体名称
-func SwitchToggleExportable(name string) string {
+func ToggleExportable(name string) string {
 	runes := []rune(name)
 	if unicode.IsUpper(runes[0]) {
 		runes[0] = unicode.ToLower(runes[0])
@@ -94,7 +83,9 @@ func GetGenPosFuncMark(skip int) string {
 
 	// Extract just the function name, not the complete package path
 	// 只提取函数名，不包含完整的包路径
-	funcName := filepath.Base(funcInfo.Name())
+	// The package element of the name keeps the URL encoding of non-ASCII package paths, decode it too
+	// 函数名里的包名部分对非 ASCII 包路径同样是 URL 编码，照样解码
+	funcName := rese.C1(url.PathUnescape(filepath.Base(funcInfo.Name())))
 	return fmt.Sprintf("%s:%d -> %s", filename, line, funcName)
 }
 

@@ -8,7 +8,9 @@
 package gormcngen
 
 import (
+	"cmp"
 	"fmt"
+	"go/token"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -20,9 +22,9 @@ import (
 	"github.com/yylego/gormcnm"
 	"github.com/yylego/must"
 	"github.com/yylego/neatjson/neatjsons"
+	"github.com/yylego/printgo"
 	"github.com/yylego/rese"
 	"github.com/yylego/tern"
-	"github.com/yylego/tern/zerotern"
 	"github.com/yylego/zaplog"
 	"go.uber.org/zap"
 	"gorm.io/gorm/schema"
@@ -43,125 +45,91 @@ type SchemaConfig struct {
 	options                *Options       // Generation configuration options // 生成行为配置选项
 }
 
-// NewSchemaConfig creates a SchemaConfig instance from a GORM structure and generation options
-// Parses the structure using GORM schema parsing and applies naming strategies
-// Initializes schema analysis, shows debug information, and configures generation parameters
-// Returns a configured SchemaConfig prepared to generate code
+// NewSchemaConfig parses a GORM struct and prepares to generate its columns struct and methods with the options
+// The fields go to the debug log while generating, see ShowSchemaEnglish and the like to print them on demand
 //
-// NewSchemaConfig 从 GORM 模型和生成选项创建 SchemaConfig 实例
-// 使用 GORM schema 解析器解析模型结构并应用命名策略
-// 初始化 schema 分析，显示调试信息，并配置生成参数
-// 返回一个完整配置的 SchemaConfig，准备进行代码生成
-func NewSchemaConfig(object interface{}, options *Options) *SchemaConfig {
+// NewSchemaConfig 解析一个 GORM 模型，按选项准备生成它的列结构体和方法
+// 生成时字段信息写进 debug 日志，需要打印时调用 ShowSchemaEnglish 等函数
+func NewSchemaConfig(object any, options *Options) *SchemaConfig {
 	sch := rese.P1(schema.Parse(object, &sync.Map{}, &schema.NamingStrategy{
 		SingularTable: false, //这是gorm默认的
 		NoLowerCase:   false, //这是gorm默认的
 	}))
 
-	ShowSchemaEnglish(sch)
-	ShowSchemaChinese(sch)
-	ShowSchemaRelationshipsEnglish(sch)
-	ShowSchemaRelationshipsChinese(sch)
-
-	namingConfig := NewNamingConfig(sch, options)
-
-	return NewConfig(sch, namingConfig, options)
-}
-
-// NamingConfig holds naming conventions used in generated code elements
-// Contains struct name and method names used in code generation output
-//
-// NamingConfig 保存生成代码元素的命名约定
-// 包含代码生成输出中使用的结构体名称和方法名称
-type NamingConfig struct {
-	StructName             string // Generated column struct name // 生成的列结构体名称
-	MethodNameColumns      string // Columns() method name // Columns() 方法名称
-	MethodNameTableColumns string // TableColumns() method name // TableColumns() 方法名称
-}
-
-// NewNamingConfig creates naming configuration based on schema and options
-// Generates struct name with appropriate exportable status
-// Returns configured naming conventions used in code generation
-//
-// NewNamingConfig 根据 schema 和选项创建命名配置
-// 生成具有适当导出性的结构体名称
-// 返回代码生成中使用的命名约定
-func NewNamingConfig(sch *schema.Schema, options *Options) *NamingConfig {
 	const structNameSuffix = "Columns"
-	structName := tern.BFF(options.columnClassExportable, func() string {
+	structName := tern.BFF(options.exportedColumns, func() string {
 		return sch.Name + structNameSuffix // 通常定义的结构体名称是导出的
 	}, func() string {
 		return utils.ConvertToUnexportable(sch.Name) + structNameSuffix
 	})
 
-	namingConfig := &NamingConfig{
-		StructName:             structName,
-		MethodNameColumns:      "Columns",
-		MethodNameTableColumns: "TableColumns",
-	}
-	return namingConfig
-}
-
-// Config Configuration of generating column methods and structures.
-// Config 根据模型生成列方法和结构的配置。
-type Config = SchemaConfig
-
-// NewConfig Creates a new Config instance with the provided schema, struct name, method name, and options.
-// NewConfig 创建一个新的 Config 实例，使用提供的 schema、结构体名称、方法名称和选项。
-func NewConfig(sch *schema.Schema, namingConfig *NamingConfig, options *Options) *Config {
-	return &Config{
+	return &SchemaConfig{
 		sch:                    sch,
-		structName:             namingConfig.StructName,
-		methodName:             namingConfig.MethodNameColumns,
-		methodNameTableColumns: namingConfig.MethodNameTableColumns,
+		structName:             structName,
+		methodName:             "Columns",
+		methodNameTableColumns: "TableColumns",
 		options:                options,
 	}
 }
 
-// GenOutput Structure representing the generated method and struct code with package imports.
-// GenOutput 表示生成的方法和结构体代码，以及涉及的包导入信息。
+// GenOutput holds the generated Columns() code, TableColumns() code and columns struct code, with the imports it needs
+// GenOutput 保存生成的 Columns() 代码、TableColumns() 代码和列结构体代码，以及它们需要的导入
 type GenOutput struct {
-	methodCode             string          // Generated Columns() method code // 生成的 Columns() 方法代码
-	methodTableColumnsCode string          // Generated TableColumns() method code // 生成的 TableColumns() 方法代码
-	structCode             string          // Generated structure code // 生成的结构体代码
-	pkgImports             map[string]bool // Package imports needed // 生成的代码需要导入的包
+	methodCode       string          // Generated Columns() method code // 生成的 Columns() 方法代码
+	tableColumnsCode string          // Generated TableColumns() method code // 生成的 TableColumns() 方法代码
+	structCode       string          // Generated structure code // 生成的结构体代码
+	pkgImports       map[string]bool // Package imports needed // 生成的代码需要导入的包
 }
 
-func (x *GenOutput) GetMethodCode() string {
+// MethodCode returns the generated Columns() code
+// MethodCode 返回生成的 Columns() 代码
+func (x *GenOutput) MethodCode() string {
 	return x.methodCode
 }
 
-func (x *GenOutput) GetMethodTableColumnsCode() string {
-	return x.methodTableColumnsCode
+// TableColumnsCode returns the generated TableColumns() code
+// TableColumnsCode 返回生成的 TableColumns() 代码
+func (x *GenOutput) TableColumnsCode() string {
+	return x.tableColumnsCode
 }
 
-func (x *GenOutput) GetStructCode() string {
+// StructCode returns the generated columns struct code
+// StructCode 返回生成的列结构体代码
+func (x *GenOutput) StructCode() string {
 	return x.structCode
 }
 
-func (x *GenOutput) GetPkgImports() map[string]bool {
+// PkgImports returns the import paths that the generated code needs
+// PkgImports 返回生成的代码需要的导入路径
+func (x *GenOutput) PkgImports() map[string]bool {
 	return x.pkgImports
 }
 
-// Generate Generates the column method and struct based on the configuration.
-// Generate 根据配置生成列方法和结构。
-func (c *Config) Generate() *GenOutput {
+// Generate works the same as Gen
+// Generate 与 Gen 相同
+func (c *SchemaConfig) Generate() *GenOutput {
 	return c.Gen()
 }
 
-// Gen Generates the column method and struct based on the configuration.
-// Gen 根据配置生成列方法和结构。
-func (c *Config) Gen() *GenOutput {
-	structPtx := utils.NewPTX()
+// Gen generates the Columns() code, TableColumns() code and columns struct code of the struct
+// Gen 生成该模型的 Columns() 代码、TableColumns() 代码和列结构体代码
+func (c *SchemaConfig) Gen() *GenOutput {
+	// The type check and TableColumns() read each field through the recv, check it once up front
+	// 类型检查和 TableColumns() 要经由接收者读每个字段，生成前先统一检查一次
+	if (c.options.typeCheck || c.options.tableColumns) && c.options.recvName == "" {
+		panic(erero.Errorf("WithTypeCheck(true) and WithTableColumns(true) need WithRecvName(name), got a blank recv name, type-check=%v table-columns=%v", c.options.typeCheck, c.options.tableColumns))
+	}
+
+	structPtx := printgo.NewPTX()
 	structPtx.Println(fmt.Sprintf("type %s struct{", c.structName))
 
-	methodPtx := utils.NewPTX()
-	methodPtx.Println(fmt.Sprintf("func (%s*%s) %s() *%s {", c.options.columnsMethodRecvName, c.sch.Name, c.methodName, c.structName))
+	methodPtx := printgo.NewPTX()
+	methodPtx.Println(fmt.Sprintf("func (%s*%s) %s() *%s {", c.options.recvName, c.sch.Name, c.methodName, c.structName))
 
-	methodTableColumnsPtx := utils.NewPTX()
-	methodTableColumnsPtx.Println(fmt.Sprintf("func (%s*%s) %s(decoration gormcnm.ColumnNameDecoration) *%s {", c.options.columnsMethodRecvName, c.sch.Name, c.methodNameTableColumns, c.structName))
+	tableColumnsPtx := printgo.NewPTX()
+	tableColumnsPtx.Println(fmt.Sprintf("func (%s*%s) %s(decoration gormcnm.ColumnNameDecoration) *%s {", c.options.recvName, c.sch.Name, c.methodNameTableColumns, c.structName))
 
-	operationClass := reflect.TypeOf(gormcnm.ColumnOperationClass{})
+	operationClass := reflect.TypeFor[gormcnm.ColumnOperationClass]()
 	pkgNameGormCnm := filepath.Base(operationClass.PkgPath())
 
 	var pkgImports = map[string]bool{
@@ -174,17 +142,16 @@ func (c *Config) Gen() *GenOutput {
 	}
 	structPtx.Println("\t", "// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。")
 
-	if c.options.isGenFuncTableColumns {
-		must.Nice(c.options.columnsMethodRecvName)
-		must.True(c.options.columnsCheckFieldType)
-		methodPtx.Println(fmt.Sprintf("	return %s.%s(gormcnm.NewPlainDecoration())", c.options.columnsMethodRecvName, c.methodNameTableColumns))
-		methodTableColumnsPtx.Println(fmt.Sprintf("	return &%s{", c.structName))
-		methodTableColumnsPtx.Println("\t// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。")
+	if c.options.tableColumns {
+		methodPtx.Println(fmt.Sprintf("	return %s.%s(gormcnm.NewPlainDecoration())", c.options.recvName, c.methodNameTableColumns))
+		tableColumnsPtx.Println(fmt.Sprintf("	return &%s{", c.structName))
+		tableColumnsPtx.Println("\t// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。")
 	} else {
 		methodPtx.Println(fmt.Sprintf("	return &%s{", c.structName))
 		methodPtx.Println("\t// Auto-generated: column names and types mapping. DO NOT EDIT. // 自动生成：列名和类型映射。请勿编辑。")
-		methodTableColumnsPtx.Println(fmt.Sprintf("	panic(\"METHOD %s.%s IS NOT IMPLEMENTED\")", c.structName, c.methodNameTableColumns))
+		tableColumnsPtx.Println(fmt.Sprintf("	panic(\"METHOD %s.%s IS NOT IMPLEMENTED\")", c.structName, c.methodNameTableColumns))
 	}
+	var fieldNames = map[string]string{} // Field name -> the struct field it comes from // 字段名 -> 它来自的结构体字段
 	for _, field := range c.sch.Fields {
 		zaplog.LOG.Debug("processing field column mapping",
 			zap.String("name", field.Name),
@@ -208,23 +175,27 @@ func (c *Config) Gen() *GenOutput {
 		if !ok {
 			continue // 某些场景下不需要获得列名
 		}
+		// Two fields with one name give a columns struct that fails to compile, so stop here with both of them named
+		// 两个字段同名时生成的列结构体编译不过，所以在这里报错并写明是哪两个字段
+		if previous, exists := fieldNames[structFieldName]; exists {
+			panic(erero.Errorf("columns struct %s gets the field name %s twice, from %s and %s, rename one through the cnm tag with WithUseTagName(true)", c.structName, structFieldName, previous, strings.Join(field.BindNames, ".")))
+		}
+		fieldNames[structFieldName] = strings.Join(field.BindNames, ".")
 		structPtx.Println("\t", structFieldName, fmt.Sprintf("%s.ColumnName[%s]", pkgNameGormCnm, columnGoTypeName))
 
 		// Fields of a named embedded struct are reached through it, e.g. c.Contact.Name
 		// 具名嵌入结构体里的字段要经由它访问，如 c.Contact.Name
 		fieldAccess, viaIndirect := c.resolveFieldAccess(field)
-		if c.options.isGenFuncTableColumns {
-			must.Nice(c.options.columnsMethodRecvName)
-			must.True(c.options.columnsCheckFieldType)
+		if c.options.tableColumns {
 			valueColumnName := tern.BFF(viaIndirect, func() string {
 				return fmt.Sprintf(`%s.New[%s](decoration.DecorateColumnName("%s"))`, pkgNameGormCnm, columnGoTypeName, field.DBName)
 			}, func() string {
-				return fmt.Sprintf(`%s.Cmn(%s.%s, "%s", decoration)`, pkgNameGormCnm, c.options.columnsMethodRecvName, fieldAccess, field.DBName)
+				return fmt.Sprintf(`%s.Cmn(%s.%s, "%s", decoration)`, pkgNameGormCnm, c.options.recvName, fieldAccess, field.DBName)
 			})
-			methodTableColumnsPtx.Println("\t\t", fmt.Sprintf("%s:%s,", structFieldName, valueColumnName))
+			tableColumnsPtx.Println("\t\t", fmt.Sprintf("%s:%s,", structFieldName, valueColumnName))
 		} else {
-			valueColumnName := tern.BFF(c.options.columnsMethodRecvName != "" && c.options.columnsCheckFieldType && !viaIndirect, func() string {
-				return fmt.Sprintf(`%s.Cnm(%s.%s, "%s")`, pkgNameGormCnm, c.options.columnsMethodRecvName, fieldAccess, field.DBName)
+			valueColumnName := tern.BFF(c.options.recvName != "" && c.options.typeCheck && !viaIndirect, func() string {
+				return fmt.Sprintf(`%s.Cnm(%s.%s, "%s")`, pkgNameGormCnm, c.options.recvName, fieldAccess, field.DBName)
 			}, func() string {
 				return `"` + field.DBName + `"`
 			})
@@ -232,48 +203,46 @@ func (c *Config) Gen() *GenOutput {
 		}
 	}
 	structPtx.Println("}")
-	if c.options.isGenFuncTableColumns {
-		methodTableColumnsPtx.Println("\t}")
+	if c.options.tableColumns {
+		tableColumnsPtx.Println("\t}")
 	} else {
 		methodPtx.Println("\t}")
 	}
 	methodPtx.Println("}")
-	methodTableColumnsPtx.Println("}")
+	tableColumnsPtx.Println("}")
 
 	structCode := strings.TrimSpace(structPtx.String())
 	methodCode := strings.TrimSpace(methodPtx.String())
-	methodTableColumnsCode := strings.TrimSpace(methodTableColumnsPtx.String())
+	tableColumnsCode := strings.TrimSpace(tableColumnsPtx.String())
 
 	zaplog.SUG.Debug("---", "\n", methodCode)
-	zaplog.SUG.Debug("---", "\n", methodTableColumnsCode)
+	zaplog.SUG.Debug("---", "\n", tableColumnsCode)
 	zaplog.SUG.Debug("---", "\n", structCode)
 	zaplog.SUG.Debug("---", "\n", neatjsons.S(pkgImports))
 
 	return &GenOutput{
-		methodCode:             methodCode,
-		methodTableColumnsCode: methodTableColumnsCode,
-		structCode:             structCode,
-		pkgImports:             pkgImports,
+		methodCode:       methodCode,
+		tableColumnsCode: tableColumnsCode,
+		structCode:       structCode,
+		pkgImports:       pkgImports,
 	}
 }
 
 // resolveNewFieldName resolves the new field name based on tags and options.
 // resolveNewFieldName 根据标签和选项解析新字段名称。
-func (c *Config) resolveNewFieldName(field *schema.Field) (string, bool) {
+func (c *SchemaConfig) resolveNewFieldName(field *schema.Field) (string, bool) {
 	if c.options.useTagName {
-		var tagKeyName = zerotern.VV(c.options.tagKeyName, "cnm")
+		var tagKeyName = cmp.Or(c.options.tagKeyName, "cnm")
 
 		name, ok := field.Tag.Lookup(tagKeyName)
 		if ok {
-			if !utils.IsExportable(name) { // 确保字段名是导出的
+			if !token.IsExported(name) { // 确保字段名是导出的
 				panic(erero.Errorf("name=%v is not exportable", name))
 			}
 			return name, true
-		} else {
-			if c.options.excludeUntaggedFields {
-				return "", false
-			}
-			return strings.Join(field.EmbeddedBindNames, ""), true
+		}
+		if c.options.excludeUntaggedFields {
+			return "", false
 		}
 	}
 	// A named embedded struct adds its field name in front, e.g. ContactName; an anonymous one adds nothing
@@ -286,7 +255,7 @@ func (c *Config) resolveNewFieldName(field *schema.Field) (string, bool) {
 //
 // resolveFieldAccess 给出生成代码访问字段的路径，如具名嵌入结构体里的 "Contact.Name"。
 // 同时报告路径是否经过指针，因为指针为空时读取这样的字段会 panic。
-func (c *Config) resolveFieldAccess(field *schema.Field) (string, bool) {
+func (c *SchemaConfig) resolveFieldAccess(field *schema.Field) (string, bool) {
 	typ := c.sch.ModelType
 	viaIndirect := false
 	for _, name := range field.BindNames[:len(field.BindNames)-1] {
@@ -312,7 +281,7 @@ var typeArgPattern = regexp.MustCompile(`([A-Za-z0-9_./-]+)\.([A-Za-z_][A-Za-z0-
 // resolveTypeName 以模型所在包的视角，把字段类型写成 Go 源码。
 // 模型包内的类型不加包名；其他包的类型加上包名，并记入 pkgImports。
 // 指针、切片、数组、map 和泛型类型参数都逐层处理。
-func (c *Config) resolveTypeName(typ reflect.Type, pkgImports map[string]bool) string {
+func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]bool) string {
 	if typ.Name() == "" {
 		switch typ.Kind() {
 		case reflect.Pointer:
@@ -345,7 +314,7 @@ func (c *Config) resolveTypeName(typ reflect.Type, pkgImports map[string]bool) s
 //
 // resolveTypeArgs 把泛型类型参数里的导入路径改写成包名，规则同 resolveTypeName。
 // 这里 reflect 只给出导入路径，因此包名取路径最后一段（去掉 ".vN" 或 "/vN" 版本后缀）。
-func (c *Config) resolveTypeArgs(args string, pkgImports map[string]bool) string {
+func (c *SchemaConfig) resolveTypeArgs(args string, pkgImports map[string]bool) string {
 	return typeArgPattern.ReplaceAllStringFunc(args, func(match string) string {
 		groups := typeArgPattern.FindStringSubmatch(match)
 		pkgPath, name := groups[1], groups[2]
