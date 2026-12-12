@@ -14,11 +14,9 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/gormcngen"
-	"github.com/yylego/gormcnm"
 	"github.com/yylego/rese"
 	"github.com/yylego/runpath"
 	"gorm.io/gorm"
@@ -44,7 +42,7 @@ type Demo struct {
 //
 //go:generate go test -run ^TestConfigs_Generate$ -tags=gormcngen_generate
 func TestConfigs_Generate(t *testing.T) {
-	path := runpath.Path()
+	path := runpath.PARENT.Join("column_fields_test.go")
 	t.Log(path)
 
 	options := gormcngen.NewOptions().
@@ -54,12 +52,12 @@ func TestConfigs_Generate(t *testing.T) {
 		&Example{},
 		&Demo{},
 	}, options, path)
-	cfg.WithDoNotEdit(false)
+	cfg.WithNoBuildDirective() // The tests below use the generated columns, so each build must include this file // 下面的测试要用生成的列，所以任何构建都包含它们
 	cfg.Generate()
 }
 
-// TestConfigs_GeneratedColumns uses the columns that TestConfigs_Generate writes into this file
-// TestConfigs_GeneratedColumns 使用 TestConfigs_Generate 写进本文件的列定义
+// TestConfigs_GeneratedColumns uses the columns that TestConfigs_Generate writes into column_fields_test.go
+// TestConfigs_GeneratedColumns 使用 TestConfigs_Generate 写进 column_fields_test.go 的列定义
 func TestConfigs_GeneratedColumns(t *testing.T) {
 	exampleColumns := (&Example{}).Columns()
 	require.Equal(t, "rank", exampleColumns.Rank.Name())
@@ -132,11 +130,6 @@ func TestCodeGenerationConfig_Heading(t *testing.T) {
 
 	cfg.Gen()
 	require.Equal(t, exampleHeading+body, string(rese.A1(os.ReadFile(path))))
-
-	// Turning the heading off, the next run takes it out of the file
-	// 关掉文件头再生成一次，文件头随之移除
-	cfg.WithDoNotEdit(false).Gen()
-	require.Equal(t, body, string(rese.A1(os.ReadFile(path))))
 }
 
 // TestCodeGenerationConfig_BuildConstraint checks a file with a handwritten build constraint: gormcngen leaves the file as it is and panics
@@ -224,6 +217,43 @@ func TestConfigs_MissingFile(t *testing.T) {
 	require.Equal(t, exampleHeading+body, string(rese.A1(os.ReadFile(path))))
 }
 
+// TestConfigs_HandwrittenFile checks that a mistaken path to a handwritten file panics and leaves the file as it is
+// TestConfigs_HandwrittenFile 检查路径写错、指到手写的文件时 panic，文件保持原样
+func TestConfigs_HandwrittenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.go")
+
+	t.Run("case-1", func(t *testing.T) {
+		const source = "package models\n\ntype Example struct {\n\tName string\n}\n"
+		require.NoError(t, os.WriteFile(path, []byte(source), 0644))
+
+		cfg := gormcngen.NewConfigs([]any{&Example{}}, gormcngen.NewOptions(), path)
+		require.PanicsWithError(t, path+" is not generated using gormcngen, check the output path", cfg.Gen)
+		require.Equal(t, source, string(rese.A1(os.ReadFile(path))))
+	})
+
+	t.Run("case-2", func(t *testing.T) {
+		// A file with nothing but notes counts as handwritten too
+		// 文件里只有笔记，同样算手写的内容
+		const source = "package models\n\n// TODO: move the structs into this file\n"
+		require.NoError(t, os.WriteFile(path, []byte(source), 0644))
+
+		cfg := gormcngen.NewConfigs([]any{&Example{}}, gormcngen.NewOptions(), path)
+		require.PanicsWithError(t, path+" is not generated using gormcngen, check the output path", cfg.Gen)
+		require.Equal(t, source, string(rese.A1(os.ReadFile(path))))
+	})
+
+	t.Run("case-3", func(t *testing.T) {
+		// A file that holds just the go:generate line of the project
+		// 只放了一行 go:generate 的文件
+		const source = "package models\n\n//go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate\n"
+		require.NoError(t, os.WriteFile(path, []byte(source), 0644))
+
+		cfg := gormcngen.NewConfigs([]any{&Example{}}, gormcngen.NewOptions(), path)
+		require.PanicsWithError(t, path+" is not generated using gormcngen, check the output path", cfg.Gen)
+		require.Equal(t, source, string(rese.A1(os.ReadFile(path))))
+	})
+}
+
 // TestConfigs_GeneratedFromPos checks the position in the file heading: both NewConfigs and NewCodeGenerationConfig record the place that invokes them
 // TestConfigs_GeneratedFromPos 检查文件头里的位置：NewConfigs 和 NewCodeGenerationConfig 记下的都是调用它们的地方
 func TestConfigs_GeneratedFromPos(t *testing.T) {
@@ -277,7 +307,7 @@ func TestConfigs_RepeatedStruct(t *testing.T) {
 // TestCodeGenerationConfig_GroupedTypes 检查更新类型分组里的列结构体时，同组的其他类型保持原样
 func TestCodeGenerationConfig_GroupedTypes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.gen.go")
-	require.NoError(t, os.WriteFile(path, []byte(`package models
+	require.NoError(t, os.WriteFile(path, []byte(exampleHeading+`package models
 
 type (
 	// Note stores a message.
@@ -708,7 +738,7 @@ func TestConfigs_NestedTypeShape(t *testing.T) {
 // TestCodeGenerationConfig_DisableTableColumns 检查关掉 TableColumns() 后，文件里之前生成的那个被移除，其他类型上手写的保留
 func TestCodeGenerationConfig_DisableTableColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.gen.go")
-	require.NoError(t, os.WriteFile(path, []byte(`package models
+	require.NoError(t, os.WriteFile(path, []byte(exampleHeading+`package models
 
 func (*Other) TableColumns() int {
 	return 42
@@ -766,7 +796,7 @@ func TestCodeGenerationConfig_MatchIgnoreExportable(t *testing.T) {
 		// With the match, the exported struct takes the place of the unexported one
 		// 打开匹配时，不导出的结构体被替换成导出的
 		path := filepath.Join(t.TempDir(), "models.gen.go")
-		require.NoError(t, os.WriteFile(path, []byte("package models\n\ntype exampleColumns struct{}\n"), 0644))
+		require.NoError(t, os.WriteFile(path, []byte(exampleHeading+"package models\n\ntype exampleColumns struct{}\n"), 0644))
 
 		gormcngen.NewConfigs([]any{&Example{}}, gormcngen.NewOptions(), path).
 			WithGeneratedFromPos("models.gen_test.go:20").
@@ -780,7 +810,7 @@ func TestCodeGenerationConfig_MatchIgnoreExportable(t *testing.T) {
 		// Without it, the unexported struct stays and the exported one gets added
 		// 关掉匹配时，不导出的结构体保留，另外新增导出的
 		path := filepath.Join(t.TempDir(), "models.gen.go")
-		require.NoError(t, os.WriteFile(path, []byte("package models\n\ntype exampleColumns struct{}\n"), 0644))
+		require.NoError(t, os.WriteFile(path, []byte(exampleHeading+"package models\n\ntype exampleColumns struct{}\n"), 0644))
 
 		options := gormcngen.NewOptions().
 			WithMatchIgnoreExportable(false)
@@ -791,54 +821,4 @@ func TestCodeGenerationConfig_MatchIgnoreExportable(t *testing.T) {
 		const body = "package models\n\nimport \"github.com/yylego/gormcnm\"\n\ntype exampleColumns struct{}\n" + exampleColumnsMethod + exampleTableColumnsMethod + exampleColumnsStruct
 		require.Equal(t, exampleHeading+body, string(rese.A1(os.ReadFile(path))))
 	})
-}
-
-func (c *Example) Columns() *ExampleColumns {
-	return c.TableColumns(gormcnm.NewPlainDecoration())
-}
-
-type ExampleColumns struct {
-	// Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
-	gormcnm.ColumnOperationClass
-	// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
-	Name gormcnm.ColumnName[string]
-	Type gormcnm.ColumnName[string]
-	Rank gormcnm.ColumnName[int]
-}
-
-func (c *Demo) Columns() *DemoColumns {
-	return c.TableColumns(gormcnm.NewPlainDecoration())
-}
-
-type DemoColumns struct {
-	// Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
-	gormcnm.ColumnOperationClass
-	// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
-	ID        gormcnm.ColumnName[uint]
-	CreatedAt gormcnm.ColumnName[time.Time]
-	UpdatedAt gormcnm.ColumnName[time.Time]
-	DeletedAt gormcnm.ColumnName[gorm.DeletedAt]
-	V名称       gormcnm.ColumnName[string]
-	V类型       gormcnm.ColumnName[string]
-}
-
-func (c *Example) TableColumns(decoration gormcnm.ColumnNameDecoration) *ExampleColumns {
-	return &ExampleColumns{
-		// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。
-		Name: gormcnm.Cmn(c.Name, "name", decoration),
-		Type: gormcnm.Cmn(c.Type, "type", decoration),
-		Rank: gormcnm.Cmn(c.Rank, "rank", decoration),
-	}
-}
-
-func (c *Demo) TableColumns(decoration gormcnm.ColumnNameDecoration) *DemoColumns {
-	return &DemoColumns{
-		// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。
-		ID:        gormcnm.Cmn(c.ID, "id", decoration),
-		CreatedAt: gormcnm.Cmn(c.CreatedAt, "created_at", decoration),
-		UpdatedAt: gormcnm.Cmn(c.UpdatedAt, "updated_at", decoration),
-		DeletedAt: gormcnm.Cmn(c.DeletedAt, "deleted_at", decoration),
-		V名称:       gormcnm.Cmn(c.Name, "name", decoration),
-		V类型:       gormcnm.Cmn(c.Type, "type", decoration),
-	}
 }

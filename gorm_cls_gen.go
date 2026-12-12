@@ -30,7 +30,6 @@ import (
 	"github.com/yylego/gormcngen/internal/utils"
 	"github.com/yylego/gormcnm"
 	"github.com/yylego/must"
-	"github.com/yylego/must/mustnum"
 	"github.com/yylego/rese"
 	"github.com/yylego/sortx"
 	"github.com/yylego/syntaxgo/syntaxgo_ast"
@@ -51,7 +50,6 @@ type CodeGenerationConfig struct {
 	schemas          []*SchemaConfig         // Schema configurations used in code generation // 用于代码生成的 schema 配置
 	methodOutputPath string                  // Output path of generated method code // 生成方法代码的输出路径
 	structOutputPath string                  // Output path of generated struct code // 生成结构体代码的输出路径
-	doNotEdit        bool                    // Generate "DO NOT EDIT" comment headers // 是否生成"请勿编辑"注释头部
 	generatedFromPos string                  // Position where code generation was triggered // 代码生成的触发位置
 	goBuildDirective string                  // Go build directive at file top (e.g. "!gormcngen_generate") // 文件顶部的 go 构建指令
 	nestedTypeNames  map[reflect.Type]string // Shared type names, see WithNestedTypeNames // 共用类型的名字，见 WithNestedTypeNames
@@ -69,7 +67,6 @@ func NewCodeGenerationConfig(schemas []*SchemaConfig) *CodeGenerationConfig {
 		schemas:          schemas,
 		methodOutputPath: "",
 		structOutputPath: "",
-		doNotEdit:        true,                       // Default true, adds DO NOT EDIT comment // 默认为 true，添加请勿编辑注释
 		generatedFromPos: utils.GetGenPosFuncMark(1), // The position that invokes this function, shown in the file heading // 调用这个函数的位置，写在生成文件的头部
 		goBuildDirective: DirectiveSkipGenerate,      // Default to skip compilation during code generation // 默认在代码生成时跳过编译
 		nestedTypeNames:  map[reflect.Type]string{},  // Default to no shared types, each group stays inline // 默认没有共用类型，各个分组保持内联
@@ -133,18 +130,6 @@ func (cfg *Configs) WithNestedTypeNames(names map[reflect.Type]string) *Configs 
 		nestedTypeNames[typ] = name
 	}
 	cfg.nestedTypeNames = nestedTypeNames
-	return cfg
-}
-
-// WithDoNotEdit controls adding "DO NOT EDIT" comment headers
-// When enabled, adds warning comments to prevent editing of generated files
-// Set to false if you want clean generated code without warning headers
-//
-// WithDoNotEdit 控制是否添加"请勿编辑"注释头部
-// 启用时，添加警告注释以防止手动编辑生成的文件
-// 如果你想要干净的生成代码而不带警告头部，设置为 false
-func (cfg *Configs) WithDoNotEdit(doNotEdit bool) *Configs {
-	cfg.doNotEdit = doNotEdit
 	return cfg
 }
 
@@ -254,6 +239,9 @@ func (cfg *Configs) Gen() {
 		}
 		source := readOutputFile(path, schemaConfig.sch.ModelType)
 		astFile := rese.P1(parser.ParseFile(token.NewFileSet(), path, source, parser.ParseComments))
+		if isHandwritten(source, astFile) {
+			panic(erero.Errorf("%s is not generated using gormcngen, check the output path", path))
+		}
 		path2source[path] = source
 		path2astFile[path] = astFile
 		return astFile
@@ -444,9 +432,9 @@ func (cfg *Configs) Gen() {
 		tuple.sourceCode = options.InjectImports(tuple.sourceCode)
 	}
 
-	// Inject/remove generated code documentation headers based on config // 根据配置注入或移除生成代码文档头部
+	// Put the generated heading at the top of each file // 在每个文件开头写上生成文件头
 	for _, tuple := range path2codeMap {
-		tuple.sourceCode = processDoNotEditComment(tuple.sourceCode, cfg.doNotEdit, cfg.generatedFromPos, cfg.goBuildDirective)
+		tuple.sourceCode = setGeneratedHeading(tuple.sourceCode, cfg.generatedFromPos, cfg.goBuildDirective)
 	}
 
 	// Format each file before writing the first one, so code that can not be formatted leaves the files unchanged
@@ -468,6 +456,28 @@ func readOutputFile(path string, structType reflect.Type) []byte {
 		return []byte("package " + pkgName + "\n")
 	}
 	return rese.A1(source, err)
+}
+
+// isHandwritten detects handwritten content: something besides the package clause, in a file that does not start with the first line of the generated heading.
+// A mistaken output path can point at such a file, e.g. models.go in place of models.gen.go, and writing into it would damage the work of someone else.
+//
+// isHandwritten 判断文件里是不是手写的内容：有代码或注释，而且开头不是生成文件头的第一行。
+// 输出路径写错时可能正好指到这样的文件，例如把 models.gen.go 写成 models.go，往里面写就会弄坏别人写好的东西。
+func isHandwritten(source []byte, astFile *ast.File) bool {
+	if strings.HasPrefix(string(source), headingPrefix) {
+		return false
+	}
+	if len(astFile.Decls) != 0 {
+		return true
+	}
+	for _, group := range astFile.Comments {
+		for _, comment := range group.List {
+			if !constraint.IsGoBuild(comment.Text) { // A build constraint can go with the package clause // 包声明上面可以带构建约束
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // findColumnStruct locates a single type within a declaration so grouped types survive edits.
@@ -499,24 +509,24 @@ func isGeneratedTableColumns(file *ast.File, method *ast.FuncDecl) bool {
 	return false
 }
 
-// processDoNotEditComment adds/removes "DO NOT EDIT" comment headers based on options
-// When doNotEdit is true, adds warning comments to files
-// When doNotEdit is false, removes existing generated headers
+// The first line of the generated heading tells that gormcngen wrote the file, the last line tells where the heading ends
+// 生成文件头的第一行用来认出文件是 gormcngen 写的，最后一行用来找到文件头在哪里结束
+const (
+	headingPrefix = "// Code generated using gormcngen. DO NOT EDIT.\n"
+	headingSuffix = "// ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END =========="
+)
+
+// setGeneratedHeading puts the "DO NOT EDIT" heading at the top of the file, replacing the one of the previous generation
 // When goBuildDirective is non-blank, embeds "//go:build" directive inside the comment block
 // Accepts both "!tag" and "//go:build !tag" formats, auto adds prefix if missing
 // Returns the source code with correct heading processing and spacing
 //
-// processDoNotEditComment 根据选项添加或移除"请勿编辑"注释头部
-// 当 doNotEdit 为 true 时，向文件添加警告注释
-// 当 doNotEdit 为 false 时，移除现有的生成头部
+// setGeneratedHeading 在文件开头写上"请勿编辑"的文件头，替换上一次生成时写的那份
 // 当 goBuildDirective 非空时，在注释块中间添加 "//go:build" 指令
 // 同时支持 "!tag" 和 "//go:build !tag" 两种格式，缺少前缀时自动补全
 // 返回经过正确头部处理和间距的源代码
-func processDoNotEditComment(sourceCode []byte, doNotEdit bool, generatedFromPos string, goBuildDirective string) []byte {
-	const prefix = "// Code generated"
-	const suffix = "// ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END =========="
-
-	notEditComment := prefix + ` ` + `using gormcngen. DO NOT EDIT.` + "\n"
+func setGeneratedHeading(sourceCode []byte, generatedFromPos string, goBuildDirective string) []byte {
+	notEditComment := headingPrefix
 	notEditComment += `// This file was auto generated via github.com/yylego/gormcngen` + "\n"
 	if goBuildDirective != "" {
 		const goBuildPrefix = "//go:build "
@@ -529,30 +539,29 @@ func processDoNotEditComment(sourceCode []byte, doNotEdit bool, generatedFromPos
 	if generatedFromPos != "" {
 		notEditComment += `// Generated from: ` + generatedFromPos + "\n"
 	}
-	notEditComment += suffix + "\n\n"
+	notEditComment += headingSuffix + "\n\n"
 
 	newSource := string(sourceCode)
-	if strings.HasPrefix(newSource, prefix) && strings.Contains(newSource, suffix) {
-		edx := strings.Index(newSource, suffix)
-		mustnum.Positive(edx)
-		edx += len(suffix)
+	if strings.HasPrefix(newSource, headingPrefix) {
+		edx := strings.Index(newSource, headingSuffix)
+		if edx < 0 {
+			panic(erero.Errorf("generated heading has no end line %q, delete the file and generate it again", headingSuffix))
+		}
+		edx += len(headingSuffix)
 		newSource = newSource[edx:]
 	}
 
-	if doNotEdit {
-		// Go rejects a file with two //go:build lines, so stop before writing it
-		// Go 不接受一个文件里有两行 //go:build，所以写入前就报错
-		if goBuildDirective != "" {
-			heading := rese.P1(parser.ParseFile(token.NewFileSet(), "", newSource, parser.PackageClauseOnly|parser.ParseComments))
-			for _, group := range heading.Comments {
-				for _, comment := range group.List {
-					if comment.Pos() < heading.Package && constraint.IsGoBuild(comment.Text) {
-						panic(erero.New("generated build constraint conflicts with an existing //go:build line, use WithNoBuildDirective() to keep the existing one"))
-					}
+	// Go rejects a file with two //go:build lines, so stop before writing it
+	// Go 不接受一个文件里有两行 //go:build，所以写入前就报错
+	if goBuildDirective != "" {
+		heading := rese.P1(parser.ParseFile(token.NewFileSet(), "", newSource, parser.PackageClauseOnly|parser.ParseComments))
+		for _, group := range heading.Comments {
+			for _, comment := range group.List {
+				if comment.Pos() < heading.Package && constraint.IsGoBuild(comment.Text) {
+					panic(erero.New("generated build constraint conflicts with an existing //go:build line, use WithNoBuildDirective() to keep the existing one"))
 				}
 			}
 		}
-		return []byte(notEditComment + newSource)
 	}
-	return []byte(newSource)
+	return []byte(notEditComment + newSource)
 }

@@ -125,6 +125,10 @@ func TestGenerateModels(t *testing.T) {
 }
 ```
 
+`Gen()` 不会改动手写的文件：文件不存在时新建，只有一行 `package` 时写进去，第一行是 `// Code generated using gormcngen. DO NOT EDIT.` 时更新。路径指到其他文件时，例如把 `models.gen.go` 写成 `models.go`，会直接 panic，文件保持原样。
+
+文件生成以后，也可以要求它必须存在，目的是防止生成到错误的位置，测试文件改名时能马上发现：`absPath := osmustexist.FILE(runtestpath.SrcPath(t))`，`osmustexist` 来自 `github.com/yylego/osexistpath`。
+
 ### 4. 执行生成
 
 运行测试来触发代码生成，生成的代码将自动写入到目标文件中：
@@ -219,7 +223,7 @@ err := db.Where(cls.Username.Eq("alice")).
 
 要让嵌套分组共用一个具名类型（如 `ModelColumns`），在配置上设置 `WithNestedTypeNames`，见[嵌套列组的具名类型](#嵌套列组的具名类型)。
 
-构建约束与生成文件头一同添加。开启 `WithDoNotEdit(true)` 时，已有手写构建约束的文件应使用 `WithNoBuildDirective()`，以保留原约束。
+构建约束与生成文件头一同添加。已有手写构建约束的文件应使用 `WithNoBuildDirective()`，以保留原约束。
 
 ```go
 // 用 cnm 标签起中文字段名，并自定义接收者名称

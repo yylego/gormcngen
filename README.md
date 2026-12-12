@@ -125,6 +125,10 @@ func TestGenerateModels(t *testing.T) {
 }
 ```
 
+`Gen()` does not touch handwritten files. It creates a missing file, fills a file with just the `package` line, and updates a file whose first line is `// Code generated using gormcngen. DO NOT EDIT.`. When the path points at a different file, such as `models.go` in place of `models.gen.go`, it panics and leaves the file as it is.
+
+Once the file exists, you can also demand that it remains there, so a renamed test file gets noticed at once: `absPath := osmustexist.FILE(runtestpath.SrcPath(t))`, with `osmustexist` from `github.com/yylego/osexistpath`.
+
 ### 4. Execute Generation
 
 Run the test to initiate code generation - the generated code gets auto written to the target file:
@@ -219,7 +223,7 @@ The defaults fit gormrepo, so most projects use `NewOptions()` as is and set jus
 
 To share one named type among the nested groups, such as `ModelColumns`, set `WithNestedTypeNames` on the config, see [Named Types in Nested Columns](#named-types-in-nested-columns).
 
-The generated heading includes the build constraint. With `WithDoNotEdit(true)` enabled, use `WithNoBuildDirective()` to keep a handwritten constraint that the file has.
+The generated heading includes the build constraint. Use `WithNoBuildDirective()` to keep a handwritten constraint that the file has.
 
 ```go
 // Chinese field names through the cnm tag, with a custom recv
