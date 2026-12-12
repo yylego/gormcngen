@@ -1,8 +1,3 @@
-// Package gormcngen tests validate Options configuration and default values
-// Auto verifies option initialization and JSON serialization
-//
-// gormcngen 测试包验证 Options 配置和默认值
-// 自动验证选项初始化和 JSON 序列化
 package gormcngen
 
 import (
@@ -27,4 +22,5 @@ func TestNewOptions(t *testing.T) {
 	require.False(t, options.useTagName)
 	require.Empty(t, options.tagKeyName)
 	require.False(t, options.excludeUntaggedFields)
+	require.False(t, options.nestedColumns)
 }

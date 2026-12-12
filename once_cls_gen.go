@@ -11,9 +11,11 @@ import (
 	"cmp"
 	"fmt"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
-	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -21,7 +23,6 @@ import (
 	"github.com/yylego/gormcngen/internal/utils"
 	"github.com/yylego/gormcnm"
 	"github.com/yylego/must"
-	"github.com/yylego/neatjson/neatjsons"
 	"github.com/yylego/printgo"
 	"github.com/yylego/rese"
 	"github.com/yylego/tern"
@@ -73,12 +74,13 @@ func NewSchemaConfig(object any, options *Options) *SchemaConfig {
 }
 
 // GenOutput holds the generated Columns() code, TableColumns() code and columns struct code, with the imports it needs
-// GenOutput 保存生成的 Columns() 代码、TableColumns() 代码和列结构体代码，以及它们需要的导入
+// GenOutput 保存生成的 Columns() 代码、TableColumns() 代码和列结构体代码，以及它们需要的导入声明
 type GenOutput struct {
 	methodCode       string          // Generated Columns() method code // 生成的 Columns() 方法代码
 	tableColumnsCode string          // Generated TableColumns() method code // 生成的 TableColumns() 方法代码
 	structCode       string          // Generated structure code // 生成的结构体代码
 	pkgImports       map[string]bool // Package imports needed // 生成的代码需要导入的包
+	nestedTypes      []nestedType    // Shared types that the columns struct uses // 列结构体用到的共用类型
 }
 
 // MethodCode returns the generated Columns() code
@@ -114,10 +116,21 @@ func (c *SchemaConfig) Generate() *GenOutput {
 // Gen generates the Columns() code, TableColumns() code and columns struct code of the struct
 // Gen 生成该模型的 Columns() 代码、TableColumns() 代码和列结构体代码
 func (c *SchemaConfig) Gen() *GenOutput {
+	return c.gen(map[reflect.Type]string{})
+}
+
+// gen works as Gen, with the shared type names that the batch registers through WithNestedTypeNames
+// gen 与 Gen 相同，另外带上整批通过 WithNestedTypeNames 登记的共用类型名
+func (c *SchemaConfig) gen(names map[reflect.Type]string) *GenOutput {
 	// The type check and TableColumns() read each field through the recv, check it once up front
 	// 类型检查和 TableColumns() 要经由接收者读每个字段，生成前先统一检查一次
 	if (c.options.typeCheck || c.options.tableColumns) && c.options.recvName == "" {
 		panic(erero.Errorf("WithTypeCheck(true) and WithTableColumns(true) need WithRecvName(name), got a blank recv name, type-check=%v table-columns=%v", c.options.typeCheck, c.options.tableColumns))
+	}
+	// The tag options take effect through WithUseTagName(true), without it both would be skipped with no notice
+	// 这两个标签选项要靠 WithUseTagName(true) 才生效，没开时不提示就等于白设
+	if !c.options.useTagName && (c.options.tagKeyName != "" || c.options.excludeUntaggedFields) {
+		panic(erero.Errorf("WithTagKeyName(name) and WithExcludeUntaggedFields(true) need WithUseTagName(true), got tag-key-name=%q exclude-untagged-fields=%v", c.options.tagKeyName, c.options.excludeUntaggedFields))
 	}
 
 	structPtx := printgo.NewPTX()
@@ -126,8 +139,19 @@ func (c *SchemaConfig) Gen() *GenOutput {
 	methodPtx := printgo.NewPTX()
 	methodPtx.Println(fmt.Sprintf("func (%s*%s) %s() *%s {", c.options.recvName, c.sch.Name, c.methodName, c.structName))
 
+	decorationName := "decoration"
+	if c.options.recvName == decorationName {
+		decorationName = "columnDecoration"
+	}
 	tableColumnsPtx := printgo.NewPTX()
-	tableColumnsPtx.Println(fmt.Sprintf("func (%s*%s) %s(decoration gormcnm.ColumnNameDecoration) *%s {", c.options.recvName, c.sch.Name, c.methodNameTableColumns, c.structName))
+	tableColumnsPtx.Println(fmt.Sprintf(
+		"func (%s*%s) %s(%s gormcnm.ColumnNameDecoration) *%s {",
+		c.options.recvName,
+		c.sch.Name,
+		c.methodNameTableColumns,
+		decorationName,
+		c.structName,
+	))
 
 	operationClass := reflect.TypeFor[gormcnm.ColumnOperationClass]()
 	pkgNameGormCnm := filepath.Base(operationClass.PkgPath())
@@ -142,91 +166,130 @@ func (c *SchemaConfig) Gen() *GenOutput {
 	}
 	structPtx.Println("\t", "// Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。")
 
+	initPtx := methodPtx
+	initComment := "// Auto-generated: column names and types mapping. DO NOT EDIT. // 自动生成：列名和类型映射。请勿编辑。"
 	if c.options.tableColumns {
 		methodPtx.Println(fmt.Sprintf("	return %s.%s(gormcnm.NewPlainDecoration())", c.options.recvName, c.methodNameTableColumns))
-		tableColumnsPtx.Println(fmt.Sprintf("	return &%s{", c.structName))
-		tableColumnsPtx.Println("\t// Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。")
+		initPtx = tableColumnsPtx
+		initComment = tableColumnsComment + " // 自动生成：表操作的列映射。请勿编辑。"
 	} else {
-		methodPtx.Println(fmt.Sprintf("	return &%s{", c.structName))
-		methodPtx.Println("\t// Auto-generated: column names and types mapping. DO NOT EDIT. // 自动生成：列名和类型映射。请勿编辑。")
 		tableColumnsPtx.Println(fmt.Sprintf("	panic(\"METHOD %s.%s IS NOT IMPLEMENTED\")", c.structName, c.methodNameTableColumns))
 	}
-	var fieldNames = map[string]string{} // Field name -> the struct field it comes from // 字段名 -> 它来自的结构体字段
+	var fields columnFields
 	for _, field := range c.sch.Fields {
-		zaplog.LOG.Debug("processing field column mapping",
+		zaplog.LOG.Debug(
+			"processing field column mapping",
 			zap.String("name", field.Name),
 			zap.String("type", field.FieldType.String()),
 			zap.String("dbName", field.DBName),
-			zap.String("tag", string(field.Tag)))
+			zap.String("tag", string(field.Tag)),
+		)
 
 		// Skip fields that don't have corresponding database columns (e.g., association fields)
 		// 跳过没有对应数据库列的字段（如关联字段等）
 		if field.DBName == "" {
-			zaplog.LOG.Debug("skipping field without db-name",
-				zap.String("name", field.Name),
-				zap.String("reason", "without DBName"))
+			zaplog.LOG.Debug("skipping field without db-name", zap.String("name", field.Name))
+			continue
+		}
+		// Use the field GORM chose for this column, including when the struct shadows an embedded field.
+		// 外层字段覆盖嵌入字段时，沿用 GORM 为该列选定的字段。
+		if c.sch.FieldsByDBName[field.DBName] != field {
+			zaplog.LOG.Debug("skipping shadowed field", zap.String("name", strings.Join(field.BindNames, ".")), zap.String("dbName", field.DBName))
 			continue
 		}
 
 		// Write the field type as Go source seen from the struct's own package, recording the imports it needs
-		// 以模型所在包的视角写出字段类型，并记下它需要的导入
+		// 以模型所在包的视角写出字段类型，并记下需要导入的包
 		columnGoTypeName := c.resolveTypeName(field.FieldType, pkgImports)
 		structFieldName, ok := c.resolveNewFieldName(field)
 		if !ok {
 			continue // 某些场景下不需要获得列名
 		}
-		// Two fields with one name give a columns struct that fails to compile, so stop here with both of them named
-		// 两个字段同名时生成的列结构体编译不过，所以在这里报错并写明是哪两个字段
-		if previous, exists := fieldNames[structFieldName]; exists {
-			panic(erero.Errorf("columns struct %s gets the field name %s twice, from %s and %s, rename one through the cnm tag with WithUseTagName(true)", c.structName, structFieldName, previous, strings.Join(field.BindNames, ".")))
+		path := []string{structFieldName}
+		if c.options.nestedColumns {
+			path = slices.Concat(field.BindNames[:len(field.BindNames)-1], path)
 		}
-		fieldNames[structFieldName] = strings.Join(field.BindNames, ".")
-		structPtx.Println("\t", structFieldName, fmt.Sprintf("%s.ColumnName[%s]", pkgNameGormCnm, columnGoTypeName))
-
+		fieldPath := strings.Join(field.BindNames, ".")
+		if c.options.embedColumnOperations && path[0] == operationClass.Name() {
+			panic(erero.Errorf("columns struct %s has a name conflict between %s and %s", c.structName, operationClass.Name(), fieldPath))
+		}
 		// Fields of a named embedded struct are reached through it, e.g. c.Contact.Name
 		// 具名嵌入结构体里的字段要经由它访问，如 c.Contact.Name
 		fieldAccess, viaIndirect := c.resolveFieldAccess(field)
+		var valueColumnName string
 		if c.options.tableColumns {
-			valueColumnName := tern.BFF(viaIndirect, func() string {
-				return fmt.Sprintf(`%s.New[%s](decoration.DecorateColumnName("%s"))`, pkgNameGormCnm, columnGoTypeName, field.DBName)
+			valueColumnName = tern.BFF(!c.options.typeCheck || viaIndirect, func() string {
+				return fmt.Sprintf(`%s.New[%s](%s.DecorateColumnName(%q))`, pkgNameGormCnm, columnGoTypeName, decorationName, field.DBName)
 			}, func() string {
-				return fmt.Sprintf(`%s.Cmn(%s.%s, "%s", decoration)`, pkgNameGormCnm, c.options.recvName, fieldAccess, field.DBName)
+				return fmt.Sprintf(
+					`%s.Cmn(%s.%s, %q, %s)`,
+					pkgNameGormCnm,
+					c.options.recvName,
+					fieldAccess,
+					field.DBName,
+					decorationName,
+				)
 			})
-			tableColumnsPtx.Println("\t\t", fmt.Sprintf("%s:%s,", structFieldName, valueColumnName))
 		} else {
-			valueColumnName := tern.BFF(c.options.recvName != "" && c.options.typeCheck && !viaIndirect, func() string {
-				return fmt.Sprintf(`%s.Cnm(%s.%s, "%s")`, pkgNameGormCnm, c.options.recvName, fieldAccess, field.DBName)
+			valueColumnName = tern.BFF(c.options.recvName != "" && c.options.typeCheck && !viaIndirect, func() string {
+				return fmt.Sprintf(`%s.Cnm(%s.%s, %q)`, pkgNameGormCnm, c.options.recvName, fieldAccess, field.DBName)
 			}, func() string {
-				return `"` + field.DBName + `"`
+				return strconv.Quote(field.DBName)
 			})
-			methodPtx.Println("\t\t", fmt.Sprintf("%s:%s,", structFieldName, valueColumnName))
+		}
+		if previous, ok := fields.add(path, columnField{
+			goType:    fmt.Sprintf("%s.ColumnName[%s]", pkgNameGormCnm, columnGoTypeName),
+			value:     valueColumnName,
+			fieldPath: fieldPath,
+		}); !ok {
+			panic(erero.Errorf("columns struct %s gets the field name %s twice, from %s and %s, rename one through the cnm tag with WithUseTagName(true)", c.structName, strings.Join(path, "."), previous, fieldPath))
 		}
 	}
+	var nestedTypes []nestedType
+	if c.options.nestedColumns && len(names) != 0 {
+		var reserved string
+		if c.options.embedColumnOperations {
+			reserved = operationClass.Name()
+		}
+		fields.assignSharedNames(c.sch.ModelType, c.sch.Name, names, &nestedTypes, reserved)
+	}
+	fields.writeDeclarations(structPtx, "\t")
 	structPtx.Println("}")
-	if c.options.tableColumns {
-		tableColumnsPtx.Println("\t}")
+	hasGroups := slices.ContainsFunc(fields, func(field columnField) bool {
+		return len(field.fields) != 0
+	})
+	if hasGroups {
+		colsName := "cols"
+		if c.options.recvName == colsName {
+			colsName = "columns"
+		}
+		initPtx.Println("\t" + initComment)
+		initPtx.Println("\t" + colsName + " := &" + c.structName + "{}")
+		fields.writeAssignments(initPtx, colsName)
+		initPtx.Println("\treturn " + colsName)
 	} else {
-		methodPtx.Println("\t}")
+		initPtx.Println("\treturn &" + c.structName + "{")
+		initPtx.Println("\t" + initComment)
+		for _, field := range fields {
+			initPtx.Println("\t\t", field.name+":"+field.value+",")
+		}
+		initPtx.Println("\t}")
 	}
 	methodPtx.Println("}")
 	tableColumnsPtx.Println("}")
 
-	structCode := strings.TrimSpace(structPtx.String())
-	methodCode := strings.TrimSpace(methodPtx.String())
-	tableColumnsCode := strings.TrimSpace(tableColumnsPtx.String())
-
-	zaplog.SUG.Debug("---", "\n", methodCode)
-	zaplog.SUG.Debug("---", "\n", tableColumnsCode)
-	zaplog.SUG.Debug("---", "\n", structCode)
-	zaplog.SUG.Debug("---", "\n", neatjsons.S(pkgImports))
-
 	return &GenOutput{
-		methodCode:       methodCode,
-		tableColumnsCode: tableColumnsCode,
-		structCode:       structCode,
+		methodCode:       strings.TrimSpace(methodPtx.String()),
+		tableColumnsCode: strings.TrimSpace(tableColumnsPtx.String()),
+		structCode:       strings.TrimSpace(structPtx.String()),
 		pkgImports:       pkgImports,
+		nestedTypes:      nestedTypes,
 	}
 }
+
+// tableColumnsComment opens the comment inside each generated TableColumns(), so Configs.Gen can recognize it and remove just the generated one
+// tableColumnsComment 是生成的 TableColumns() 里那行注释的开头，Configs.Gen 靠它认出生成的方法，移除时不碰手写的
+const tableColumnsComment = "// Auto-generated: column mapping in table operations. DO NOT EDIT."
 
 // resolveNewFieldName resolves the new field name based on tags and options.
 // resolveNewFieldName 根据标签和选项解析新字段名称。
@@ -245,6 +308,9 @@ func (c *SchemaConfig) resolveNewFieldName(field *schema.Field) (string, bool) {
 			return "", false
 		}
 	}
+	if c.options.nestedColumns {
+		return field.Name, true
+	}
 	// A named embedded struct adds its field name in front, e.g. ContactName; an anonymous one adds nothing
 	// 具名嵌入结构体会在前面加上它的字段名，如 ContactName；匿名嵌入不加
 	return strings.Join(field.EmbeddedBindNames, ""), true
@@ -257,30 +323,47 @@ func (c *SchemaConfig) resolveNewFieldName(field *schema.Field) (string, bool) {
 // 同时报告路径是否经过指针，因为指针为空时读取这样的字段会 panic。
 func (c *SchemaConfig) resolveFieldAccess(field *schema.Field) (string, bool) {
 	typ := c.sch.ModelType
-	viaIndirect := false
+	fullPath := strings.Join(field.BindNames, ".")
 	for _, name := range field.BindNames[:len(field.BindNames)-1] {
 		structField, ok := typ.FieldByName(name)
 		must.True(ok)
 		typ = structField.Type
 		if typ.Kind() == reflect.Pointer {
-			viaIndirect = true
+			return fullPath, true
+		}
+	}
+	if len(field.BindNames) == len(field.EmbeddedBindNames) {
+		return fullPath, false
+	}
+
+	// Use the short selector when Go resolves it to the same field as GORM.
+	// 简写指向同一个字段时才使用简写。
+	typ = c.sch.ModelType
+	var index []int
+	for _, name := range field.EmbeddedBindNames {
+		structField, ok := typ.FieldByName(name)
+		if !ok {
+			return fullPath, false
+		}
+		index = append(index, structField.Index...)
+		typ = structField.Type
+		if typ.Kind() == reflect.Pointer {
 			typ = typ.Elem()
 		}
 	}
-	return strings.Join(field.EmbeddedBindNames, "."), viaIndirect
+	if slices.Equal(index, field.StructField.Index) {
+		return strings.Join(field.EmbeddedBindNames, "."), false
+	}
+	return fullPath, false
 }
-
-// typeArgPattern matches a package-qualified name inside generic type args, which reflect writes with the whole import path, e.g. "gorm.io/datatypes.JSONType"
-// typeArgPattern 匹配泛型类型参数里带完整导入路径的类型名，reflect 会把它写成 "gorm.io/datatypes.JSONType" 这种形式
-var typeArgPattern = regexp.MustCompile(`([A-Za-z0-9_./-]+)\.([A-Za-z_][A-Za-z0-9_]*)`)
 
 // resolveTypeName writes a field type as Go source seen from the struct's own package.
 // Types from that package keep bare names; types from elsewhere get the package name and go into pkgImports.
-// Pointers, slices, arrays, maps and generic type args are handled at each nesting step.
+// Pointers, slices, arrays, maps, unnamed structs and generic type args are handled at each nesting step.
 //
 // resolveTypeName 以模型所在包的视角，把字段类型写成 Go 源码。
-// 模型包内的类型不加包名；其他包的类型加上包名，并记入 pkgImports。
-// 指针、切片、数组、map 和泛型类型参数都逐层处理。
+// 模型包内的类型不加包名；其他包的类型加上包名，并在 pkgImports 中记录。
+// 指针、切片、数组、map、匿名结构体和泛型类型参数都逐层处理。
 func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]bool) string {
 	if typ.Name() == "" {
 		switch typ.Kind() {
@@ -292,6 +375,19 @@ func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]b
 			return fmt.Sprintf("[%d]%s", typ.Len(), c.resolveTypeName(typ.Elem(), pkgImports))
 		case reflect.Map:
 			return "map[" + c.resolveTypeName(typ.Key(), pkgImports) + "]" + c.resolveTypeName(typ.Elem(), pkgImports)
+		case reflect.Struct:
+			members := make([]string, 0, typ.NumField())
+			for field := range typ.Fields() {
+				member := c.resolveTypeName(field.Type, pkgImports)
+				if !field.Anonymous {
+					member = field.Name + " " + member
+				}
+				if field.Tag != "" { // Tags are a part of the type identity // 标签是类型的一部分，少了就不是同一个类型
+					member += " " + strconv.Quote(string(field.Tag))
+				}
+				members = append(members, member)
+			}
+			return "struct{" + strings.Join(members, "; ") + "}"
 		default:
 			return typ.String()
 		}
@@ -315,9 +411,7 @@ func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]b
 // resolveTypeArgs 把泛型类型参数里的导入路径改写成包名，规则同 resolveTypeName。
 // 这里 reflect 只给出导入路径，因此包名取路径最后一段（去掉 ".vN" 或 "/vN" 版本后缀）。
 func (c *SchemaConfig) resolveTypeArgs(args string, pkgImports map[string]bool) string {
-	return typeArgPattern.ReplaceAllStringFunc(args, func(match string) string {
-		groups := typeArgPattern.FindStringSubmatch(match)
-		pkgPath, name := groups[1], groups[2]
+	return utils.ReplaceTypeArgs(args, func(pkgPath string, name string) string {
 		if pkgPath == c.sch.ModelType.PkgPath() {
 			return name
 		}
@@ -330,18 +424,15 @@ func (c *SchemaConfig) resolveTypeArgs(args string, pkgImports map[string]bool) 
 // ShowSchemaEnglish 显示模式结构信息，包括结构体名称、表名和字段信息。
 func ShowSchemaEnglish(sch *schema.Schema) {
 	fmt.Println("---")
-	fmt.Println("schema_message", "Struct name:", sch.Name, "Table name:", sch.Table, "Fields: {")
+	fmt.Printf("schema_message Struct name: %s Table name: %s Fields: {\n", sch.Name, sch.Table)
 	for _, field := range sch.Fields {
-		fmt.Println("   ",
-			"Go Field Name:", field.Name,
-			" | ",
-			"Go Type:", field.FieldType,
-			" | ",
-			"DB Field Name:", field.DBName,
-			" | ",
-			"DB Type:", field.DataType,
-			" | ",
-			"Go Tag:", field.Tag,
+		fmt.Printf(
+			"    Go Field Name: %s  |  Go Type: %s  |  DB Field Name: %s  |  DB Type: %s  |  Go Tag: %s\n",
+			field.Name,
+			field.FieldType,
+			field.DBName,
+			field.DataType,
+			field.Tag,
 		)
 	}
 	fmt.Println("}")
@@ -352,22 +443,29 @@ func ShowSchemaEnglish(sch *schema.Schema) {
 // ShowSchemaChinese 显示模式结构信息，包括结构体名称、表名和字段信息。
 func ShowSchemaChinese(sch *schema.Schema) {
 	fmt.Println("---")
-	fmt.Println("schema_message", "结构体名称:", sch.Name, "表名:", sch.Table, "字段信息: {")
+	fmt.Printf("schema_message 结构体名称: %s 表名: %s 字段信息: {\n", sch.Name, sch.Table)
 	for _, field := range sch.Fields {
-		fmt.Println("   ",
-			"Go字段名:", field.Name, // Go结构体成员名称
-			" | ",
-			"Go类型:", field.FieldType, // Go的数据类型
-			" | ",
-			"DB字段名:", field.DBName, // 数据表中的列名
-			" | ",
-			"DB类型:", field.DataType, //数据库中的数据类型
-			" | ",
-			"Go标签:", field.Tag,
+		fmt.Printf(
+			"    Go字段名: %s  |  Go类型: %s  |  DB字段名: %s  |  DB类型: %s  |  Go标签: %s\n",
+			field.Name,      // Go结构体成员名称
+			field.FieldType, // Go的数据类型
+			field.DBName,    // 数据表中的列名
+			field.DataType,  // 数据库中的数据类型
+			field.Tag,
 		)
 	}
 	fmt.Println("}")
 	fmt.Println("---")
+}
+
+// foreignKeyColumns lists the foreign key columns of a relationship, e.g. "[student_id,course_id]"
+// foreignKeyColumns 列出关联关系的外键列名，如 "[student_id,course_id]"
+func foreignKeyColumns(relation *schema.Relationship) string {
+	columns := make([]string, 0, len(relation.References))
+	for _, ref := range relation.References {
+		columns = append(columns, ref.ForeignKey.DBName)
+	}
+	return "[" + strings.Join(columns, ",") + "]"
 }
 
 // ShowSchemaRelationshipsEnglish displays relationship information to demonstrate schema structure and assist debugging
@@ -378,22 +476,15 @@ func ShowSchemaRelationshipsEnglish(sch *schema.Schema) {
 	}
 
 	fmt.Println("---")
-	fmt.Println("relationships_message", "Struct name:", sch.Name, "Table name:", sch.Table, "Relationships: {")
-	for _, relation := range sch.Relationships.Relations {
-		fmt.Println("   ",
-			"Association:", relation.Name,
-			" | ",
-			"Type:", relation.Type,
-			" | ",
-			"Target:", relation.FieldSchema.Name,
-			" | ",
-			"FK Columns:", tern.BVF(len(relation.References) == 0, "[]", func() string {
-				var columns []string
-				for _, ref := range relation.References {
-					columns = append(columns, ref.ForeignKey.DBName)
-				}
-				return "[" + strings.Join(columns, ",") + "]"
-			}),
+	fmt.Printf("relationships_message Struct name: %s Table name: %s Relationships: {\n", sch.Name, sch.Table)
+	for _, name := range slices.Sorted(maps.Keys(sch.Relationships.Relations)) {
+		relation := sch.Relationships.Relations[name]
+		fmt.Printf(
+			"    Association: %s  |  Type: %s  |  Target: %s  |  FK Columns: %s\n",
+			relation.Name,
+			relation.Type,
+			relation.FieldSchema.Name,
+			foreignKeyColumns(relation),
 		)
 	}
 	fmt.Println("}")
@@ -408,22 +499,15 @@ func ShowSchemaRelationshipsChinese(sch *schema.Schema) {
 	}
 
 	fmt.Println("---")
-	fmt.Println("relationships_message", "结构体名称:", sch.Name, "表名:", sch.Table, "关联关系: {")
-	for _, relation := range sch.Relationships.Relations {
-		fmt.Println("   ",
-			"关联字段:", relation.Name,
-			" | ",
-			"关系类型:", relation.Type,
-			" | ",
-			"目标模型:", relation.FieldSchema.Name,
-			" | ",
-			"外键列名:", tern.BVF(len(relation.References) == 0, "[]", func() string {
-				var columns []string
-				for _, ref := range relation.References {
-					columns = append(columns, ref.ForeignKey.DBName)
-				}
-				return "[" + strings.Join(columns, ",") + "]"
-			}),
+	fmt.Printf("relationships_message 结构体名称: %s 表名: %s 关联关系: {\n", sch.Name, sch.Table)
+	for _, name := range slices.Sorted(maps.Keys(sch.Relationships.Relations)) {
+		relation := sch.Relationships.Relations[name]
+		fmt.Printf(
+			"    关联字段: %s  |  关系类型: %s  |  目标模型: %s  |  外键列名: %s\n",
+			relation.Name,
+			relation.Type,
+			relation.FieldSchema.Name,
+			foreignKeyColumns(relation),
 		)
 	}
 	fmt.Println("}")

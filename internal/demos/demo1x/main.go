@@ -26,8 +26,14 @@ func main() {
 
 	must.Done(db.AutoMigrate(&models.Student{}))
 	must.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: 3},
-		{Name: "Bob", Grade: 2},
+		{
+			Name:  "Alice",
+			Grade: 3,
+		},
+		{
+			Name:  "Bob",
+			Grade: 2,
+		},
 	}).Error)
 
 	// The column names come from the struct and the values are type-checked

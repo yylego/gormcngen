@@ -15,7 +15,7 @@
 
 Like `MyBatis Plus` in the Java ecosystem, which allows developers to get column names using expressions like `Example::getName`.
 
-Like `SQLAlchemy` in the Python ecosystem, which allows developers to access column names using a `class` function, like `Example.name`.
+Like `SQLAlchemy` in the Python ecosystem, which exposes mapped columns as class attributes, such as `Example.name`.
 
 `gormcngen` also brings **type-safe** column referencing to Go models.
 
@@ -55,7 +55,7 @@ go get github.com/yylego/gormcngen
 
 ## Important Note
 
-**gormcngen is a Go package, not a CLI application.** It requires a test-code-driven generation workflow.
+gormcngen runs from Go code. The examples place the generation logic in a test file and invoke it with `go generate`.
 
 ## Quick Start
 
@@ -86,19 +86,7 @@ type Account struct {
 }
 ```
 
-### 3. Create Generation Files
-
-Create the target file to hold generated code and the test file containing generation logic:
-
-```bash
-# Create target file to hold generated code with package declaration
-echo "package models" > internal/models/models.gen.go
-
-# Create test file containing generation logic with package declaration
-echo "package models" > internal/models/models.gen_test.go
-```
-
-### 4. Write Generation Logic
+### 3. Write Generation Logic
 
 Write the code generation logic in the test file, configure generation options and set the models to process.
 
@@ -113,14 +101,13 @@ import (
     "testing"
 
     "github.com/yylego/gormcngen"
-    "github.com/yylego/osexistpath/osmustexist"
     "github.com/yylego/runpath/runtestpath"
 )
 
 //go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 func TestGenerateModels(t *testing.T) {
-    // Get absolute path to target file (models.gen.go)
-    absPath := osmustexist.FILE(runtestpath.SrcPath(t))
+    // The path of models.gen.go, the file next to this one. It gets created when it does not exist
+    absPath := runtestpath.SrcPath(t)
     t.Log(absPath)
 
     // The default options fit gormrepo: exported AccountColumns, the recv "c", type check and TableColumns()
@@ -138,7 +125,7 @@ func TestGenerateModels(t *testing.T) {
 }
 ```
 
-### 5. Execute Generation
+### 4. Execute Generation
 
 Run the test to initiate code generation - the generated code gets auto written to the target file:
 
@@ -146,9 +133,9 @@ Run the test to initiate code generation - the generated code gets auto written 
 # Clean up dependencies
 go mod tidy
 
-# Run generation test
-cd internal/models
-go test -v ./...
+# Generate from the project root, then check the result
+go generate ./internal/models
+go test ./internal/models
 ```
 
 🎉 **Generation Complete!** The `models.gen.go` file now contains the generated column access methods.
@@ -161,8 +148,12 @@ The generated `models.gen.go` contains:
 
 //go:build !gormcngen_generate
 
-// Generated from: models.gen_test.go:26 -> models.TestGenerateModels
+// Generated from: models.gen_test.go:25 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
+
+package models
+
+import "github.com/yylego/gormcnm"
 
 func (c *Account) Columns() *AccountColumns {
     return c.TableColumns(gormcnm.NewPlainDecoration())
@@ -170,6 +161,7 @@ func (c *Account) Columns() *AccountColumns {
 
 func (c *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *AccountColumns {
     return &AccountColumns{
+        // Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。
         ID:       gormcnm.Cmn(c.ID, "id", decoration),
         Username: gormcnm.Cmn(c.Username, "username", decoration),
         Mailbox:  gormcnm.Cmn(c.Mailbox, "mailbox", decoration),
@@ -179,7 +171,9 @@ func (c *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *Account
 }
 
 type AccountColumns struct {
+    // Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
     gormcnm.ColumnOperationClass
+    // Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
     ID       gormcnm.ColumnName[uint]
     Username gormcnm.ColumnName[string]
     Mailbox  gormcnm.ColumnName[string]
@@ -190,7 +184,7 @@ type AccountColumns struct {
 
 🚀 **Setup Complete!** You now have type-safe column access methods to work with models.
 
-### 6. Use in Business Logic
+### 5. Use in Business Logic
 
 Now when writing business code, you can use the generated type-safe column methods to build database queries:
 
@@ -209,20 +203,23 @@ err := db.Where(cls.Username.Eq("alice")).
 
 The defaults fit gormrepo, so most projects use `NewOptions()` as is and set just the options that change:
 
-| Option                            | Default | Effect                                                                     |
-| --------------------------------- | ------- | -------------------------------------------------------------------------- |
-| `WithExportedColumns(bool)`       | `true`  | Exported `AccountColumns` / unexported `accountColumns`                    |
-| `WithRecvName(string)`            | `"c"`   | Recv name of `Columns()` and `TableColumns()`                              |
-| `WithTypeCheck(bool)`             | `true`  | Pass each field to `gormcnm.Cnm`, so a type mismatch fails at compile time |
-| `WithTableColumns(bool)`          | `true`  | Generate `TableColumns(decoration)`, which gormrepo needs                  |
-| `WithUseTagName(bool)`            | `false` | Name the fields through the `cnm` tag, e.g. Chinese field names            |
-| `WithTagKeyName(string)`          | `"cnm"` | Tag name that holds the field names                                        |
-| `WithExcludeUntaggedFields(bool)` | `false` | Skip fields without the tag                                                |
-| `WithEmbedColumnOperations(bool)` | `true`  | Embed `gormcnm.ColumnOperationClass`, giving `cls.Kw(...)` and the like    |
-| `WithMatchIgnoreExportable(bool)` | `true`  | Find the existing columns struct regardless of the case of its first rune  |
-| `WithColumnsMethod(bool)`         | `true`  | Add `Columns()` when the file does not have it yet                         |
+| Option                            | Default | Effect                                                                                           |
+| --------------------------------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `WithExportedColumns(bool)`       | `true`  | Exported `AccountColumns` / unexported `accountColumns`                                          |
+| `WithRecvName(string)`            | `"c"`   | Recv name of `Columns()` and `TableColumns()`                                                    |
+| `WithTypeCheck(bool)`             | `true`  | Check column types at compile time, on the fields that a zero-value struct can read              |
+| `WithTableColumns(bool)`          | `true`  | Generate `TableColumns(decoration)`; turning it off removes the generated one from the same file |
+| `WithUseTagName(bool)`            | `false` | Name the fields through the `cnm` tag, e.g. Chinese field names                                  |
+| `WithTagKeyName(string)`          | `"cnm"` | Tag name that holds the field names, needs `WithUseTagName(true)`                                |
+| `WithExcludeUntaggedFields(bool)` | `false` | Skip fields without the tag, needs `WithUseTagName(true)`                                        |
+| `WithEmbedColumnOperations(bool)` | `true`  | Embed `gormcnm.ColumnOperationClass`, giving `cls.Kw(...)` and the like                          |
+| `WithMatchIgnoreExportable(bool)` | `true`  | Find the existing columns struct regardless of the case of its first rune                        |
+| `WithColumnsMethod(bool)`         | `true`  | Add `Columns()` when the file does not have it yet                                               |
+| `WithNestedColumns(bool)`         | `false` | Group the columns of embedded structs, e.g. `cols.Model.ID`                                      |
 
-The configs take `WithDoNotEdit(bool)` (default `true`, the "DO NOT EDIT" heading), `WithGoBuildDirective(string)` / `WithNoBuildDirective()` and `WithGeneratedFromPos(string)`.
+To share one named type among the nested groups, such as `ModelColumns`, set `WithNestedTypeNames` on the config, see [Named Types in Nested Columns](#named-types-in-nested-columns).
+
+The generated heading includes the build constraint. With `WithDoNotEdit(true)` enabled, use `WithNoBuildDirective()` to keep a handwritten constraint that the file has.
 
 ```go
 // Chinese field names through the cnm tag, with a custom recv
@@ -274,7 +271,7 @@ func TestGenerateModels(t *testing.T) {
 # This skips the outdated generated file and regenerates it
 go generate ./...
 # Same as:
-go test -run ^TestGenerateModels$ -tags=gormcngen_generate
+go test -run '^TestGenerateModels$' -tags=gormcngen_generate ./internal/models
 ```
 
 ### Default Setting
@@ -287,19 +284,104 @@ The directive is on in the default options. Each example in this project writes 
 
 ### Supported Field Shapes
 
-gormcngen handles these field shapes:
+gormcngen resolves column names with the default `NamingStrategy` of GORM and preserves names set in a `gorm:"column:..."` tag. Set explicit column tags when the app uses custom naming.
 
-| Field in the struct                                                                   | Generated column field                                                                      |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Anonymous embedding, e.g. `gorm.Model`                                                | Expands into `ID`, `CreatedAt`, ... as if declared inline                                   |
-| Named embedding, e.g. `` Contact Contact `gorm:"embedded;embeddedPrefix:contact_"` `` | Gets the field name in front: `ContactName` → `contact_name`, read through `c.Contact.Name` |
-| Association, e.g. `Profile Profile` / `Card *Card`                                    | Skipped, since the data sits in a separate table                                            |
-| Serialized value, e.g. `` Tags []Tag `gorm:"serializer:json"` ``                      | One column of the same Go type: `ColumnName[[]Tag]`                                         |
-| Generic type, e.g. `datatypes.JSONType[Meta]`                                         | `ColumnName[datatypes.JSONType[Meta]]`, with the needed imports added                       |
+| Field in the struct                                                                   | Generated column field                                                                                                              |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Anonymous embedding, e.g. `gorm.Model`                                                | Expands into `ID`, `CreatedAt`, ... as if declared inline                                                                           |
+| Named embedding, e.g. `` Contact Contact `gorm:"embedded;embeddedPrefix:contact_"` `` | Gets the field name in front: `ContactName` → `contact_name`, read through `c.Contact.Name`                                         |
+| Association, e.g. `Profile Profile` / `Card *Card`                                    | Skipped, since the data sits in a separate table                                                                                    |
+| Serialized value, e.g. `` Tags []Tag `gorm:"serializer:json"` ``                      | One column of the same Go type: `ColumnName[[]Tag]`                                                                                 |
+| Generic field, e.g. `datatypes.JSONType[Meta]` with `Meta` in the same package        | `ColumnName[datatypes.JSONType[Meta]]`. When `Meta` comes from a different package, its package name is taken from the import path. |
+
+When multiple fields map to one database column, generation uses the field that GORM picks. A struct that embeds `gorm.Model` and declares its own string `ID` generates the string column once.
+
+### Nested Columns
+
+The columns of embedded structs come out flat as the default. With `WithNestedColumns(true)` each embedded struct gets its own group, named through its field, so the columns read the same as the struct. Take this struct:
+
+```go
+type Contact struct {
+    Phone   string
+    Mailbox string
+}
+
+type Coach struct {
+    gorm.Model
+    Name    string
+    Contact Contact  `gorm:"embedded;embeddedPrefix:contact_"`
+    Backup  *Contact `gorm:"embedded;embeddedPrefix:backup_"`
+}
+```
+
+Set the option in the generation test. It takes effect on the whole batch:
+
+```go
+options := gormcngen.NewOptions().WithNestedColumns(true)
+gormcngen.NewConfigs([]any{&Coach{}}, options, absPath).Gen()
+```
+
+The generated columns struct has the same shape as `Coach`:
+
+```go
+type CoachColumns struct {
+    gormcnm.ColumnOperationClass
+    Model struct {
+        ID        gormcnm.ColumnName[uint]
+        CreatedAt gormcnm.ColumnName[time.Time]
+        UpdatedAt gormcnm.ColumnName[time.Time]
+        DeletedAt gormcnm.ColumnName[gorm.DeletedAt]
+    }
+    Name    gormcnm.ColumnName[string]
+    Contact struct {
+        Phone   gormcnm.ColumnName[string]
+        Mailbox gormcnm.ColumnName[string]
+    }
+    Backup struct {
+        Phone   gormcnm.ColumnName[string]
+        Mailbox gormcnm.ColumnName[string]
+    }
+}
+```
+
+Use the groups in queries, with the flat names next to them:
+
+```go
+cols := (&Coach{}).Columns()
+cols.Model.ID      // id, flat: cols.ID
+cols.Contact.Phone // contact_phone, flat: cols.ContactPhone
+cols.Backup.Phone  // backup_phone, flat: cols.BackupPhone, with a blank Backup too
+
+db.Where(cols.Contact.Phone.Eq("1002")).First(&coach)
+```
+
+A struct embedded inside an embedded struct becomes a group inside a group, e.g. `cols.Contact.Place.Street`.
+
+Turning it on in an existing project means changing the code that uses the flat names.
+
+### Named Types in Nested Columns
+
+With nested columns enabled, use `WithNestedTypeNames` on the batch to give selected column groups a shared Go type. The map matches the exact Go type of the field, so `*gorm.Model` and `gorm.Model` need separate names. Groups not in the map keep inline structs.
+
+With `reflect` and `gorm.io/gorm` imported, pass the type names to the batch.
+
+```go
+options := gormcngen.NewOptions().WithNestedColumns(true)
+models := []any{&Coach{}, &Assistant{}}
+gormcngen.NewConfigs(models, options, absPath).
+    WithNestedTypeNames(map[reflect.Type]string{
+        reflect.TypeFor[gorm.Model](): "ModelColumns",
+    }).
+    Gen()
+```
+
+An anonymous `gorm.Model` becomes an embedded `ModelColumns`. Use `cols.ModelColumns.ID`. Go also promotes `cols.ID` when the name has no conflict. In [example4](internal/examples/example4), the named `Record gorm.Model` field becomes `Record ModelColumns`, accessed with `cols.Record.ID`.
+
+Each group keeps its database column names and prefixes. `Gen()` panics if two Go types share one configured name or if groups of the same type need different column fields. Handwritten code can use the shared type too, and regeneration removes the type once nothing in the package uses it.
 
 ### Multi-Language Field Support
 
-The `cnm` tag lets you define Chinese aliases to use as field names, which replace the Go field names in the generated struct:
+Generate with `gormcngen.NewOptions().WithUseTagName(true)` to use the `cnm` tag as the field name in the columns struct.
 
 ```go
 type Product struct {
@@ -326,14 +408,18 @@ type ProductColumns struct {
     UpdatedAt gormcnm.ColumnName[time.Time]
 }
 
-func (*Product) Columns() *ProductColumns {
+func (c *Product) Columns() *ProductColumns {
+    return c.TableColumns(gormcnm.NewPlainDecoration())
+}
+
+func (c *Product) TableColumns(decoration gormcnm.ColumnNameDecoration) *ProductColumns {
     return &ProductColumns{
-        ID:       "id",
-        V产品名称:   "name",      // The Chinese field name points at the name column
-        Price:    "price",
-        BrandID:  "brand_id",
-        CreatedAt: "created_at",
-        UpdatedAt: "updated_at",
+        ID:        gormcnm.Cmn(c.ID, "id", decoration),
+        V产品名称:   gormcnm.Cmn(c.Name, "name", decoration),
+        Price:     gormcnm.Cmn(c.Price, "price", decoration),
+        BrandID:   gormcnm.Cmn(c.BrandID, "brand_id", decoration),
+        CreatedAt: gormcnm.Cmn(c.CreatedAt, "created_at", decoration),
+        UpdatedAt: gormcnm.Cmn(c.UpdatedAt, "updated_at", decoration),
     }
 }
 ```
@@ -348,12 +434,13 @@ var cls = product.Columns()
 
 // Search with Chinese field names - same database column, different Go field name
 if err := db.Where(cls.V产品名称.Eq("iPhone")).
-    Where(cls.Price.Gte(5000.00)).
+    Where(cls.Price.Gte(decimal.NewFromInt(5000))).
     First(&product).Error; err != nil {
-    panic(errors.WithMessage(err, "product not found"))
+    return fmt.Errorf("find product: %w", err)
 }
 
 fmt.Println("Found product:", product.Name)
+return nil
 ```
 
 This allows developers to write more readable code in native language while maintaining complete type protection and database support.
@@ -371,11 +458,11 @@ generate:
 
 Each models package keeps the same three files:
 
-| File                 | Content                                            |
-| -------------------- | -------------------------------------------------- |
-| `models.go`          | Table models, handwritten                          |
-| `models.gen_test.go` | `TestGenerateModels`, the generation logic         |
-| `models.gen.go`      | Generated column code, created as `package models` |
+| File                 | Content                                                |
+| -------------------- | ------------------------------------------------------ |
+| `models.go`          | Table models, handwritten                              |
+| `models.gen_test.go` | `TestGenerateModels`, the generation logic             |
+| `models.gen.go`      | Generated column code, created on the first generation |
 
 Result rows that are not tables (such as join / aggregate results) go in `result.go`, `result.gen_test.go` (`TestGenerateResult`) and `result.gen.go`, using the same steps.
 
@@ -386,29 +473,33 @@ Combine **gormcngen** with **[gormrepo](https://github.com/yylego/gormrepo)** to
 ### Quick Preview
 
 ```go
-// Create repo with columns
-repo := gormrepo.NewRepo(&Account{}, (&Account{}).Columns())
-
-// Concise approach with gormrepo/gormclass
 repo := gormrepo.NewRepo(gormclass.Use(&Account{}))
 
 // Type-safe queries
 account, err := repo.With(ctx, db).First(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Username.Eq("alice"))
 })
+if err != nil {
+    return err
+}
+fmt.Println(account.Username)
 
 // Find with conditions
 accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Age.Gte(18)).Where(cls.Age.Lte(65))
 })
+if err != nil {
+    return err
+}
+fmt.Println(len(accounts))
 
 // Type-safe updates
-err := repo.With(ctx, db).Updates(
+return repo.With(ctx, db).Updates(
     func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
         return db.Where(cls.ID.Eq(1))
     },
-    func(cls *AccountColumns) map[string]interface{} {
-        return cls.Kw(cls.Age.Kv(26)).Kw(cls.Nickname.Kv("NewNick")).AsMap()
+    func(cls *AccountColumns) map[string]any {
+        return cls.Kw(cls.Age.Kv(26)).Kw(cls.Mailbox.Kv("alice@example.com")).AsMap()
     },
 )
 ```
@@ -419,7 +510,11 @@ err := repo.With(ctx, db).Updates(
 
 ## Demos
 
+Run these programs from the cloned gormcngen repo. Each uses models in its own Go `internal` package.
+
 ### Basic Lookup
+
+Run `go run ./internal/demos/demo1x`.
 
 ```go
 package main
@@ -447,8 +542,14 @@ func main() {
 
 	must.Done(db.AutoMigrate(&models.Student{}))
 	must.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: 3},
-		{Name: "Bob", Grade: 2},
+		{
+			Name:  "Alice",
+			Grade: 3,
+		},
+		{
+			Name:  "Bob",
+			Grade: 2,
+		},
 	}).Error)
 
 	// The column names come from the struct and the values are type-checked
@@ -468,6 +569,8 @@ func main() {
 ⬆️ **Source:** [Source](internal/demos/demo1x/main.go)
 
 ### Join Lookup
+
+Run `go run ./internal/demos/demo2x`.
 
 ```go
 package main
@@ -495,13 +598,29 @@ func main() {
 	defer rese.F0(rese.P1(db.DB()).Close)
 
 	must.Done(db.AutoMigrate(&models.Student{}, &models.Score{}))
-	alice := &models.Student{Name: "Alice"}
-	bob := &models.Student{Name: "Bob"}
+	alice := &models.Student{
+		Name: "Alice",
+	}
+	bob := &models.Student{
+		Name: "Bob",
+	}
 	must.Done(db.Create([]*models.Student{alice, bob}).Error)
 	must.Done(db.Create([]*models.Score{
-		{StudentID: alice.ID, Subject: "Math", Points: 95},
-		{StudentID: alice.ID, Subject: "Art", Points: 55},
-		{StudentID: bob.ID, Subject: "Math", Points: 80},
+		{
+			StudentID: alice.ID,
+			Subject:   "Math",
+			Points:    95,
+		},
+		{
+			StudentID: alice.ID,
+			Subject:   "Art",
+			Points:    55,
+		},
+		{
+			StudentID: bob.ID,
+			Subject:   "Math",
+			Points:    80,
+		},
 	}).Error)
 
 	// TableColumns() gives "students.name" and the like, and each alias points at a result column
@@ -537,7 +656,7 @@ From simple to complex, each one on its own topic:
 - [example1](internal/examples/example1): the basics, the generated columns next to GORM with column strings
 - [example2](internal/examples/example2): AND / OR conditions, ordering and updates
 - [example3](internal/examples/example3): Chinese field names through the `cnm` tag, with a custom recv name
-- [example4](internal/examples/example4): embedded structs and associations
+- [example4](internal/examples/example4): nested columns with the shared `ModelColumns`, and associations
 - [example5](internal/examples/example5): a join with `TableColumns()`, and the result row with generated columns too
 
 ## Related Projects

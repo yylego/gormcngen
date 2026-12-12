@@ -26,13 +26,29 @@ func main() {
 	defer rese.F0(rese.P1(db.DB()).Close)
 
 	must.Done(db.AutoMigrate(&models.Student{}, &models.Score{}))
-	alice := &models.Student{Name: "Alice"}
-	bob := &models.Student{Name: "Bob"}
+	alice := &models.Student{
+		Name: "Alice",
+	}
+	bob := &models.Student{
+		Name: "Bob",
+	}
 	must.Done(db.Create([]*models.Student{alice, bob}).Error)
 	must.Done(db.Create([]*models.Score{
-		{StudentID: alice.ID, Subject: "Math", Points: 95},
-		{StudentID: alice.ID, Subject: "Art", Points: 55},
-		{StudentID: bob.ID, Subject: "Math", Points: 80},
+		{
+			StudentID: alice.ID,
+			Subject:   "Math",
+			Points:    95,
+		},
+		{
+			StudentID: alice.ID,
+			Subject:   "Art",
+			Points:    55,
+		},
+		{
+			StudentID: bob.ID,
+			Subject:   "Math",
+			Points:    80,
+		},
 	}).Error)
 
 	// TableColumns() gives "students.name" and the like, and each alias points at a result column

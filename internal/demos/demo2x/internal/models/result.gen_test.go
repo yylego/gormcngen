@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/yylego/gormcngen"
-	"github.com/yylego/osexistpath/osmustexist"
 	"github.com/yylego/runpath/runtestpath"
 )
 
@@ -13,7 +12,7 @@ import (
 //
 //go:generate go test -run ^TestGenerateResult$ -tags=gormcngen_generate
 func TestGenerateResult(t *testing.T) {
-	absPath := osmustexist.FILE(runtestpath.SrcPath(t))
+	absPath := runtestpath.SrcPath(t)
 	t.Log(absPath)
 
 	// The result rows have no table, so TableColumns() is not needed

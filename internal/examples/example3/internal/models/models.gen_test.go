@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/yylego/gormcngen"
-	"github.com/yylego/osexistpath/osmustexist"
 	"github.com/yylego/runpath/runtestpath"
 )
 
@@ -13,7 +12,7 @@ import (
 //
 //go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 func TestGenerateModels(t *testing.T) {
-	absPath := osmustexist.FILE(runtestpath.SrcPath(t))
+	absPath := runtestpath.SrcPath(t)
 	t.Log(absPath)
 
 	options := gormcngen.NewOptions().

@@ -28,13 +28,28 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Class{}, &models.Student{}))
 	done.Done(db.Create([]*models.Class{
-		{V班级编码: "C1", V班级名称: "一班"},
-		{V班级编码: "C2", V班级名称: "二班"},
+		{
+			V班级编码: "C1",
+			V班级名称: "一班",
+		},
+		{
+			V班级编码: "C2",
+			V班级名称: "二班",
+		},
 	}).Error)
 	done.Done(db.Create([]*models.Student{
-		{Name: "张三", ClassCode: "C1"},
-		{Name: "李四", ClassCode: "C1"},
-		{Name: "王五", ClassCode: "C2"},
+		{
+			Name:      "张三",
+			ClassCode: "C1",
+		},
+		{
+			Name:      "李四",
+			ClassCode: "C1",
+		},
+		{
+			Name:      "王五",
+			ClassCode: "C2",
+		},
 	}).Error)
 
 	caseDB = db

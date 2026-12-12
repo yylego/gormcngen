@@ -89,6 +89,28 @@ func GetGenPosFuncMark(skip int) string {
 	return fmt.Sprintf("%s:%d -> %s", filename, line, funcName)
 }
 
+// typeArgPattern matches a package-qualified name inside generic type args, which reflect writes with the whole import path, e.g. "gorm.io/datatypes.JSONType".
+// The first branch takes the quoted struct tags, so a dot inside a tag does not get mistaken as a type name.
+//
+// typeArgPattern 匹配泛型类型参数里带完整导入路径的类型名，reflect 会把它写成 "gorm.io/datatypes.JSONType" 这种形式。
+// 第一个分支匹配带引号的结构体标签，避免把标签里的点误认成类型名。
+var typeArgPattern = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|([^\s\[\]{}()*,;"]+)\.([\p{L}_][\p{L}\p{Nd}_]*)`)
+
+// ReplaceTypeArgs replaces each package-qualified name inside generic type args with the text that resolve gives.
+// The import path that reflect writes there is URL-encoded, e.g. "gopkg.in/yaml%2ev3.Node", and resolve gets the decoded one, "gopkg.in/yaml.v3".
+//
+// ReplaceTypeArgs 把泛型类型参数里每个带包名的类型名，换成 resolve 给出的文字。
+// reflect 写在这里的导入路径经过 URL 编码，如 "gopkg.in/yaml%2ev3.Node"，resolve 拿到的是解码后的 "gopkg.in/yaml.v3"。
+func ReplaceTypeArgs(args string, resolve func(pkgPath string, name string) string) string {
+	return typeArgPattern.ReplaceAllStringFunc(args, func(match string) string {
+		groups := typeArgPattern.FindStringSubmatch(match)
+		if groups[1] == "" { // A quoted struct tag // 带引号的结构体标签
+			return match
+		}
+		return resolve(rese.C1(url.PathUnescape(groups[1])), groups[2])
+	})
+}
+
 // moduleVersion matches a module version element such as "v2"
 // moduleVersion 匹配 "v2" 这类模块版本段
 var moduleVersion = regexp.MustCompile(`^v[0-9]+$`)

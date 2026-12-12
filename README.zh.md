@@ -15,7 +15,7 @@
 
 就像 Java 生态系统中的 `MyBatis Plus`，它允许开发人员使用像 `Example::getName` 这样的表达式获取列名。
 
-就像 Python 生态系统中的 `SQLAlchemy`，它允许开发人员使用像 `Example.name` 这样的 class 函数获得列名。
+就像 Python 生态系统中的 `SQLAlchemy`，它通过 `Example.name` 这样的类属性提供映射的列。
 
 `gormcngen` 也为 Go 模型赋予 **类型安全** 的列引用功能。
 
@@ -55,7 +55,7 @@ go get github.com/yylego/gormcngen
 
 ## 重要说明
 
-**gormcngen 是一个 Go 包，不是 CLI 应用。** 它需要通过测试代码驱动的生成工作流程来使用。
+从 Go 代码调用 gormcngen。示例把生成入口放在测试文件中，再通过 `go generate` 调用。
 
 ## 快速开始
 
@@ -86,19 +86,7 @@ type Account struct {
 }
 ```
 
-### 3. 创建生成文件
-
-创建用于存放生成代码的目标文件和包含生成逻辑的测试文件：
-
-```bash
-# 创建用于存放生成代码的目标文件，包含 package 声明
-echo "package models" > internal/models/models.gen.go
-
-# 创建包含生成逻辑的测试文件，包含 package 声明
-echo "package models" > internal/models/models.gen_test.go
-```
-
-### 4. 编写生成逻辑
+### 3. 编写生成逻辑
 
 在测试文件中编写代码生成逻辑，配置生成选项并设置要处理的模型。
 
@@ -113,14 +101,13 @@ import (
     "testing"
 
     "github.com/yylego/gormcngen"
-    "github.com/yylego/osexistpath/osmustexist"
     "github.com/yylego/runpath/runtestpath"
 )
 
 //go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 func TestGenerateModels(t *testing.T) {
-    // 获取目标文件的绝对路径（models.gen.go）
-    absPath := osmustexist.FILE(runtestpath.SrcPath(t))
+    // 同目录下 models.gen.go 的路径，文件不存在时自动创建
+    absPath := runtestpath.SrcPath(t)
     t.Log(absPath)
 
     // 默认选项适配 gormrepo：导出的 AccountColumns、接收者 "c"、类型检查和 TableColumns()
@@ -138,7 +125,7 @@ func TestGenerateModels(t *testing.T) {
 }
 ```
 
-### 5. 执行生成
+### 4. 执行生成
 
 运行测试来触发代码生成，生成的代码将自动写入到目标文件中：
 
@@ -146,9 +133,9 @@ func TestGenerateModels(t *testing.T) {
 # 整理依赖
 go mod tidy
 
-# 运行生成测试
-cd internal/models
-go test -v ./...
+# 在项目根目录生成，再验证产物
+go generate ./internal/models
+go test ./internal/models
 ```
 
 🎉 **生成完成！** 您的 `models.gen.go` 文件现在包含了生成的列访问方法。
@@ -161,8 +148,12 @@ go test -v ./...
 
 //go:build !gormcngen_generate
 
-// Generated from: models.gen_test.go:26 -> models.TestGenerateModels
+// Generated from: models.gen_test.go:25 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
+
+package models
+
+import "github.com/yylego/gormcnm"
 
 func (c *Account) Columns() *AccountColumns {
     return c.TableColumns(gormcnm.NewPlainDecoration())
@@ -170,6 +161,7 @@ func (c *Account) Columns() *AccountColumns {
 
 func (c *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *AccountColumns {
     return &AccountColumns{
+        // Auto-generated: column mapping in table operations. DO NOT EDIT. // 自动生成：表操作的列映射。请勿编辑。
         ID:       gormcnm.Cmn(c.ID, "id", decoration),
         Username: gormcnm.Cmn(c.Username, "username", decoration),
         Mailbox:  gormcnm.Cmn(c.Mailbox, "mailbox", decoration),
@@ -179,7 +171,9 @@ func (c *Account) TableColumns(decoration gormcnm.ColumnNameDecoration) *Account
 }
 
 type AccountColumns struct {
+    // Auto-generated: embedding operation functions to make it simple to use. DO NOT EDIT. // 自动生成：嵌入操作函数便于使用。请勿编辑。
     gormcnm.ColumnOperationClass
+    // Auto-generated: column names and types in database table. DO NOT EDIT. // 自动生成：数据库表的列名和类型。请勿编辑。
     ID       gormcnm.ColumnName[uint]
     Username gormcnm.ColumnName[string]
     Mailbox  gormcnm.ColumnName[string]
@@ -190,7 +184,7 @@ type AccountColumns struct {
 
 🚀 **设置完成！** 您现在拥有了模型的类型安全列访问方法。
 
-### 6. 在业务逻辑中使用
+### 5. 在业务逻辑中使用
 
 现在在编写业务代码时，您可以使用生成的类型安全列方法进行数据库查询：
 
@@ -209,20 +203,23 @@ err := db.Where(cls.Username.Eq("alice")).
 
 默认值适配 gormrepo，大多数项目直接用 `NewOptions()`，只设置跟默认不一样的选项：
 
-| 选项                              | 默认值  | 作用                                                               |
-| --------------------------------- | ------- | ------------------------------------------------------------------ |
-| `WithExportedColumns(bool)`       | `true`  | 导出的 `AccountColumns`，或不导出的 `accountColumns`               |
-| `WithRecvName(string)`            | `"c"`   | `Columns()` 和 `TableColumns()` 的接收者名称                       |
-| `WithTypeCheck(bool)`             | `true`  | 把每个字段传给 `gormcnm.Cnm`，类型对不上编译就报错                 |
-| `WithTableColumns(bool)`          | `true`  | 生成 `TableColumns(decoration)`，gormrepo 需要它                   |
-| `WithUseTagName(bool)`            | `false` | 用 `cnm` 标签给字段命名，如中文字段名                              |
-| `WithTagKeyName(string)`          | `"cnm"` | 存放字段名的标签键                                                 |
-| `WithExcludeUntaggedFields(bool)` | `false` | 跳过没有标签的字段                                                 |
-| `WithEmbedColumnOperations(bool)` | `true`  | 嵌入 `gormcnm.ColumnOperationClass`，以便使用 `cls.Kw(...)` 等方法 |
-| `WithMatchIgnoreExportable(bool)` | `true`  | 查找已有的列结构体时忽略首字母大小写                               |
-| `WithColumnsMethod(bool)`         | `true`  | 文件里还没有 `Columns()` 时新增                                    |
+| 选项                              | 默认值  | 作用                                                                        |
+| --------------------------------- | ------- | --------------------------------------------------------------------------- |
+| `WithExportedColumns(bool)`       | `true`  | 导出的 `AccountColumns`，或不导出的 `accountColumns`                        |
+| `WithRecvName(string)`            | `"c"`   | `Columns()` 和 `TableColumns()` 的接收者名称                                |
+| `WithTypeCheck(bool)`             | `true`  | 对能从模型零值读取的字段，在编译时核对列类型                                |
+| `WithTableColumns(bool)`          | `true`  | 生成 `TableColumns(decoration)`，关闭时移除同一输出文件中带生成标记的旧方法 |
+| `WithUseTagName(bool)`            | `false` | 用 `cnm` 标签给字段命名，如中文字段名                                       |
+| `WithTagKeyName(string)`          | `"cnm"` | 存放字段名的标签键，需要 `WithUseTagName(true)`                             |
+| `WithExcludeUntaggedFields(bool)` | `false` | 跳过没有标签的字段，需要 `WithUseTagName(true)`                             |
+| `WithEmbedColumnOperations(bool)` | `true`  | 内嵌 `gormcnm.ColumnOperationClass`，以便使用 `cls.Kw(...)` 等方法          |
+| `WithMatchIgnoreExportable(bool)` | `true`  | 查找已有的列结构体时忽略首字母大小写                                        |
+| `WithColumnsMethod(bool)`         | `true`  | 文件里还没有 `Columns()` 时新增                                             |
+| `WithNestedColumns(bool)`         | `false` | 内嵌结构体的列按字段名分组，如 `cols.Model.ID`                              |
 
-配置还支持 `WithDoNotEdit(bool)`（默认 `true`，即"请勿编辑"文件头）、`WithGoBuildDirective(string)` / `WithNoBuildDirective()` 和 `WithGeneratedFromPos(string)`。
+要让嵌套分组共用一个具名类型（如 `ModelColumns`），在配置上设置 `WithNestedTypeNames`，见[嵌套列组的具名类型](#嵌套列组的具名类型)。
+
+构建约束与生成文件头一同添加。开启 `WithDoNotEdit(true)` 时，已有手写构建约束的文件应使用 `WithNoBuildDirective()`，以保留原约束。
 
 ```go
 // 用 cnm 标签起中文字段名，并自定义接收者名称
@@ -274,12 +271,12 @@ func TestGenerateModels(t *testing.T) {
 # 跳过过时的生成文件并重新生成
 go generate ./...
 # 等价于：
-go test -run ^TestGenerateModels$ -tags=gormcngen_generate
+go test -run '^TestGenerateModels$' -tags=gormcngen_generate ./internal/models
 ```
 
 ### 默认设置
 
-这条构建指令默认开启。本项目的示例仍然显式写上 `WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)`，让读者看清这项设置。不需要构建约束时用 `WithNoBuildDirective()` 关闭。
+这条构建指令默认开启。gormcngen 的示例仍然显式写上 `WithGoBuildDirective(gormcngen.DirectiveSkipGenerate)`，让读者看清这项设置。不需要构建约束时用 `WithNoBuildDirective()` 关闭。
 
 ---
 
@@ -287,19 +284,104 @@ go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 
 ### 支持的字段写法
 
-gormcngen 支持以下字段写法：
+gormcngen 用 GORM 默认命名策略解析列名，并保留 `gorm:"column:..."` 标签指定的名字。如果应用使用自定义命名策略，请用标签明确标注列名。
 
-| 结构体里的字段                                                               | 生成的列字段                                                                     |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| 匿名嵌入，如 `gorm.Model`                                                    | 展开成 `ID`、`CreatedAt` 等，和直接写在结构体里一样                              |
-| 具名嵌入，如 `` Contact Contact `gorm:"embedded;embeddedPrefix:contact_"` `` | 字段名前加上外层名字：`ContactName` → `contact_name`，经由 `c.Contact.Name` 取值 |
-| 关联关系，如 `Profile Profile` / `Card *Card`                                | 跳过，数据在另一张表里                                                           |
-| 序列化存储，如 `` Tags []Tag `gorm:"serializer:json"` ``                     | 一列，Go 类型不变：`ColumnName[[]Tag]`                                           |
-| 泛型类型，如 `datatypes.JSONType[Meta]`                                      | `ColumnName[datatypes.JSONType[Meta]]`，并自动补上所需的导入                     |
+| 结构体里的字段                                                                   | 生成的列字段                                                                               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 匿名嵌入字段，如 `gorm.Model`                                                    | 展开成 `ID`、`CreatedAt` 等，和直接写在结构体里一样                                        |
+| 具名嵌入字段，如 `` Contact Contact `gorm:"embedded;embeddedPrefix:contact_"` `` | 字段名前加上外层名字：`ContactName` → `contact_name`，经由 `c.Contact.Name` 取值           |
+| 关联关系，如 `Profile Profile` / `Card *Card`                                    | 跳过，数据在另一张表里                                                                     |
+| 序列化存储，如 `` Tags []Tag `gorm:"serializer:json"` ``                         | 一列，Go 类型不变：`ColumnName[[]Tag]`                                                     |
+| 泛型字段，如 `datatypes.JSONType[Meta]`，其中 `Meta` 定义在同一个包              | `ColumnName[datatypes.JSONType[Meta]]`。对于其他包的类型实参，生成器根据导入路径推断包名。 |
+
+多个字段指向同一数据库列时，生成器沿用 GORM 选定的字段。例如模型内嵌 `gorm.Model` 并自行声明字符串主键 `ID`，生成的 `ID` 列采用字符串类型。
+
+### 嵌套列结构
+
+内嵌结构体的列默认平铺。设置 `WithNestedColumns(true)` 后，它们按模型里的字段名分组，列的写法就跟模型的写法一致。以这个模型为例：
+
+```go
+type Contact struct {
+    Phone   string
+    Mailbox string
+}
+
+type Coach struct {
+    gorm.Model
+    Name    string
+    Contact Contact  `gorm:"embedded;embeddedPrefix:contact_"`
+    Backup  *Contact `gorm:"embedded;embeddedPrefix:backup_"`
+}
+```
+
+在生成测试里设置选项，它对同一批的每个模型都生效：
+
+```go
+options := gormcngen.NewOptions().WithNestedColumns(true)
+gormcngen.NewConfigs([]any{&Coach{}}, options, absPath).Gen()
+```
+
+生成的列结构体跟模型的形状一致：
+
+```go
+type CoachColumns struct {
+    gormcnm.ColumnOperationClass
+    Model struct {
+        ID        gormcnm.ColumnName[uint]
+        CreatedAt gormcnm.ColumnName[time.Time]
+        UpdatedAt gormcnm.ColumnName[time.Time]
+        DeletedAt gormcnm.ColumnName[gorm.DeletedAt]
+    }
+    Name    gormcnm.ColumnName[string]
+    Contact struct {
+        Phone   gormcnm.ColumnName[string]
+        Mailbox gormcnm.ColumnName[string]
+    }
+    Backup struct {
+        Phone   gormcnm.ColumnName[string]
+        Mailbox gormcnm.ColumnName[string]
+    }
+}
+```
+
+在查询里使用这些分组，注释里对照平铺时的名字：
+
+```go
+cols := (&Coach{}).Columns()
+cols.Model.ID      // id，平铺时是 cols.ID
+cols.Contact.Phone // contact_phone，平铺时是 cols.ContactPhone
+cols.Backup.Phone  // backup_phone，平铺时是 cols.BackupPhone，Backup 指针为空时同样可用
+
+db.Where(cols.Contact.Phone.Eq("1002")).First(&coach)
+```
+
+内嵌结构体里再内嵌结构体时，分组里还有分组，如 `cols.Contact.Place.Street`。
+
+已有项目开启这个选项时，使用平铺名字的代码要一起改。
+
+### 嵌套列组的具名类型
+
+启用嵌套列后，用 `WithNestedTypeNames` 为同一批次中指定的列组设置共享类型。键按字段声明的 Go 类型精确匹配，`*gorm.Model` 和 `gorm.Model` 需要分别配置。未登记的列组仍使用内联结构体。
+
+引用 `reflect` 和 `gorm.io/gorm` 后，为这批列组指定类型名。
+
+```go
+options := gormcngen.NewOptions().WithNestedColumns(true)
+models := []any{&Coach{}, &Assistant{}}
+gormcngen.NewConfigs(models, options, absPath).
+    WithNestedTypeNames(map[reflect.Type]string{
+        reflect.TypeFor[gorm.Model](): "ModelColumns",
+    }).
+    Gen()
+```
+
+匿名字段 `gorm.Model` 会生成匿名字段 `ModelColumns`。可写 `cols.ModelColumns.ID`，提升字段没有歧义时也可写 `cols.ID`。[example4](internal/examples/example4) 里的具名字段 `Record gorm.Model` 会生成 `Record ModelColumns`，用 `cols.Record.ID` 访问。
+
+各列组保留自己的数据库列名和前缀。两个 Go 类型共用一个配置名，或同一类型的列组需要不同字段时，`Gen()` 会触发 panic。手写代码也可以使用共享类型，包里没有代码再用它时，重新生成会把它移除。
 
 ### 多语言字段支持
 
-`cnm` 标签允许您定义中文别名作为字段名，生成的结构体中用这些别名代替原来的 Go 字段名：
+生成时用 `gormcngen.NewOptions().WithUseTagName(true)` 开启标签命名，列结构体就会采用 `cnm` 指定的字段名。
 
 ```go
 type Product struct {
@@ -326,14 +408,18 @@ type ProductColumns struct {
     UpdatedAt gormcnm.ColumnName[time.Time]
 }
 
-func (*Product) Columns() *ProductColumns {
+func (c *Product) Columns() *ProductColumns {
+    return c.TableColumns(gormcnm.NewPlainDecoration())
+}
+
+func (c *Product) TableColumns(decoration gormcnm.ColumnNameDecoration) *ProductColumns {
     return &ProductColumns{
-        ID:        "id",
-        V产品名称:   "name",           // 中文字段名指向 name 列
-        Price:     "price",
-        BrandID:   "brand_id",
-        CreatedAt: "created_at",
-        UpdatedAt: "updated_at",
+        ID:        gormcnm.Cmn(c.ID, "id", decoration),
+        V产品名称:   gormcnm.Cmn(c.Name, "name", decoration),
+        Price:     gormcnm.Cmn(c.Price, "price", decoration),
+        BrandID:   gormcnm.Cmn(c.BrandID, "brand_id", decoration),
+        CreatedAt: gormcnm.Cmn(c.CreatedAt, "created_at", decoration),
+        UpdatedAt: gormcnm.Cmn(c.UpdatedAt, "updated_at", decoration),
     }
 }
 ```
@@ -348,12 +434,13 @@ var cls = product.Columns()
 
 // 使用中文字段名查询 - 相同的数据库列，不同的 Go 字段名
 if err := db.Where(cls.V产品名称.Eq("iPhone")).
-    Where(cls.Price.Gte(5000.00)).
+    Where(cls.Price.Gte(decimal.NewFromInt(5000))).
     First(&product).Error; err != nil {
-    panic(errors.WithMessage(err, "未找到产品"))
+    return fmt.Errorf("find product: %w", err)
 }
 
 fmt.Println("找到产品:", product.Name)
+return nil
 ```
 
 这让开发者可以用母语编写更易读的代码，同时保持完整的类型安全和数据库兼容性。
@@ -371,11 +458,11 @@ generate:
 
 每个 models 包固定三个文件：
 
-| 文件                 | 内容                                             |
-| -------------------- | ------------------------------------------------ |
-| `models.go`          | 表模型，手写                                     |
-| `models.gen_test.go` | `TestGenerateModels`，生成逻辑                   |
-| `models.gen.go`      | 生成的列代码，先建成只有 `package models` 的文件 |
+| 文件                 | 内容                             |
+| -------------------- | -------------------------------- |
+| `models.go`          | 表模型，手写                     |
+| `models.gen_test.go` | `TestGenerateModels`，生成逻辑   |
+| `models.gen.go`      | 生成的列代码，首次生成时自动创建 |
 
 不是表的结果行（如连表、聚合查询的结果）放在 `result.go`、`result.gen_test.go`（`TestGenerateResult`）和 `result.gen.go`，步骤相同。
 
@@ -386,29 +473,33 @@ generate:
 ### 快速预览
 
 ```go
-// 创建 repo，传入列定义
-repo := gormrepo.NewRepo(&Account{}, (&Account{}).Columns())
-
-// gormrepo/gormclass 简洁写法
 repo := gormrepo.NewRepo(gormclass.Use(&Account{}))
 
 // 类型安全查询
 account, err := repo.With(ctx, db).First(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Username.Eq("alice"))
 })
+if err != nil {
+    return err
+}
+fmt.Println(account.Username)
 
 // 条件查询
 accounts, err := repo.With(ctx, db).Find(func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
     return db.Where(cls.Age.Gte(18)).Where(cls.Age.Lte(65))
 })
+if err != nil {
+    return err
+}
+fmt.Println(len(accounts))
 
 // 类型安全更新
-err := repo.With(ctx, db).Updates(
+return repo.With(ctx, db).Updates(
     func(db *gorm.DB, cls *AccountColumns) *gorm.DB {
         return db.Where(cls.ID.Eq(1))
     },
-    func(cls *AccountColumns) map[string]interface{} {
-        return cls.Kw(cls.Age.Kv(26)).Kw(cls.Nickname.Kv("NewNick")).AsMap()
+    func(cls *AccountColumns) map[string]any {
+        return cls.Kw(cls.Age.Kv(26)).Kw(cls.Mailbox.Kv("alice@example.com")).AsMap()
     },
 )
 ```
@@ -419,7 +510,11 @@ err := repo.With(ctx, db).Updates(
 
 ## 演示程序
 
+在克隆的 gormcngen 仓库根目录运行这些程序。各示例使用自己目录下的 Go `internal` 模型包。
+
 ### 基础查询
+
+运行 `go run ./internal/demos/demo1x`。
 
 ```go
 package main
@@ -447,8 +542,14 @@ func main() {
 
 	must.Done(db.AutoMigrate(&models.Student{}))
 	must.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: 3},
-		{Name: "Bob", Grade: 2},
+		{
+			Name:  "Alice",
+			Grade: 3,
+		},
+		{
+			Name:  "Bob",
+			Grade: 2,
+		},
 	}).Error)
 
 	// 列名来自模型，值有类型检查
@@ -468,6 +569,8 @@ func main() {
 ⬆️ **源码：** [源码](internal/demos/demo1x/main.go)
 
 ### 连表查询
+
+运行 `go run ./internal/demos/demo2x`。
 
 ```go
 package main
@@ -495,13 +598,29 @@ func main() {
 	defer rese.F0(rese.P1(db.DB()).Close)
 
 	must.Done(db.AutoMigrate(&models.Student{}, &models.Score{}))
-	alice := &models.Student{Name: "Alice"}
-	bob := &models.Student{Name: "Bob"}
+	alice := &models.Student{
+		Name: "Alice",
+	}
+	bob := &models.Student{
+		Name: "Bob",
+	}
 	must.Done(db.Create([]*models.Student{alice, bob}).Error)
 	must.Done(db.Create([]*models.Score{
-		{StudentID: alice.ID, Subject: "Math", Points: 95},
-		{StudentID: alice.ID, Subject: "Art", Points: 55},
-		{StudentID: bob.ID, Subject: "Math", Points: 80},
+		{
+			StudentID: alice.ID,
+			Subject:   "Math",
+			Points:    95,
+		},
+		{
+			StudentID: alice.ID,
+			Subject:   "Art",
+			Points:    55,
+		},
+		{
+			StudentID: bob.ID,
+			Subject:   "Math",
+			Points:    80,
+		},
 	}).Error)
 
 	// TableColumns() 给出 "students.name" 这样带表名的列，每个别名都指向结果行的列
@@ -537,7 +656,7 @@ func main() {
 - [example1](internal/examples/example1)：基础用法，生成的列与用字符串写列名的 GORM 写法对比
 - [example2](internal/examples/example2)：AND / OR 条件、排序和更新
 - [example3](internal/examples/example3)：用 `cnm` 标签起中文字段名，并自定义接收者名称
-- [example4](internal/examples/example4)：嵌入结构体和关联字段
+- [example4](internal/examples/example4)：嵌套列结构、共用的 `ModelColumns`，以及关联字段
 - [example5](internal/examples/example5)：用 `TableColumns()` 连表查询，结果行同样有生成的列定义
 
 ## 关联项目
@@ -547,7 +666,7 @@ func main() {
 ### 核心生态
 
 - **[gormcnm](https://github.com/yylego/gormcnm)** - GORM 基础层，提供类型安全的列操作和条件构建
-- **[gormcngen](https://github.com/yylego/gormcngen)** - 使用 AST 的代码生成，实现类型安全的 GORM 操作（本项目）
+- **[gormcngen](https://github.com/yylego/gormcngen)** - 使用 AST 的代码生成，实现类型安全的 GORM 操作（当前项目）
 - **[gormrepo](https://github.com/yylego/gormrepo)** - 仓储模式实现，遵循 GORM 最佳实践
 - **[gormmom](https://github.com/yylego/gormmom)** - 原生语言 GORM 标签生成引擎，支持智能列名
 - **[gormzhcn](https://github.com/yylego/gormzhcn)** - 完整的 GORM 中文编程接口

@@ -15,10 +15,11 @@ type Contact struct {
 // Coach shows the three kinds of fields that are not plain columns
 // Coach 展示三种不是普通列的字段
 type Coach struct {
-	gorm.Model // Anonymous embedding: ID, CreatedAt, UpdatedAt and DeletedAt keep the same names // 匿名嵌入：ID、CreatedAt、UpdatedAt、DeletedAt 保持原名
+	gorm.Model // Anonymous embedding gives Model.ID and the related columns // 匿名嵌入字段对应 Model.ID 等列
 	Name       string
-	Contact    Contact   `gorm:"embedded;embeddedPrefix:contact_"` // Named embedding: ContactPhone and ContactMailbox // 具名嵌入：生成 ContactPhone 和 ContactMailbox
-	Courses    []*Course `gorm:"foreignKey:CoachID"`               // Association: no column in the table, gets skipped // 关联字段：表里没有对应的列，不生成
+	Contact    Contact   `gorm:"embedded;embeddedPrefix:contact_"` // Named embedding: Contact.Phone and Contact.Mailbox // 具名嵌入字段：生成 Contact.Phone 和 Contact.Mailbox
+	Backup     *Contact  `gorm:"embedded;embeddedPrefix:backup_"`  // Embedding through *Contact: Backup.Phone and Backup.Mailbox, with a blank Backup too // 指针为空时照样有 Backup.Phone 和 Backup.Mailbox
+	Courses    []*Course `gorm:"foreignKey:CoachID"`               // Associations have no columns in this table // 关联字段在教练表里没有对应的列
 }
 
 // Course belongs to a coach
@@ -27,4 +28,11 @@ type Course struct {
 	ID      uint
 	Title   string
 	CoachID uint
+}
+
+// Assistant uses the same embedded type through a named field with a distinct column prefix
+// Assistant 通过具名字段内嵌相同的类型，并为列加上独立的前缀
+type Assistant struct {
+	Record gorm.Model `gorm:"embedded;embeddedPrefix:record_"`
+	Name   string
 }

@@ -28,10 +28,30 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: 3, Points: 90, Enrolled: true},
-		{Name: "Bob", Grade: 2, Points: 75, Enrolled: true},
-		{Name: "Carmen", Grade: 3, Points: 60, Enrolled: false},
-		{Name: "Dana", Grade: 1, Points: 85, Enrolled: true},
+		{
+			Name:     "Alice",
+			Grade:    3,
+			Points:   90,
+			Enrolled: true,
+		},
+		{
+			Name:     "Bob",
+			Grade:    2,
+			Points:   75,
+			Enrolled: true,
+		},
+		{
+			Name:     "Carmen",
+			Grade:    3,
+			Points:   60,
+			Enrolled: false,
+		},
+		{
+			Name:     "Dana",
+			Grade:    1,
+			Points:   85,
+			Enrolled: true,
+		},
 	}).Error)
 
 	caseDB = db
@@ -73,22 +93,28 @@ func TestSorting(t *testing.T) {
 // TestUpdate updates one column, two columns, and a column based on its own value, each without column strings
 // TestUpdate 更新一列、更新多列、在列自身的值上做加减，都不用写列名字符串
 func TestUpdate(t *testing.T) {
+	tx := caseDB.Begin()
+	require.NoError(t, tx.Error)
+	t.Cleanup(func() {
+		require.NoError(t, tx.Rollback().Error)
+	})
+
 	cls := (&models.Student{}).Columns()
 
 	// One column: Kv gives the column name and the value
 	// 一列：Kv 给出列名和值
-	require.NoError(t, caseDB.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).Update(cls.Grade.Kv(4)).Error)
+	require.NoError(t, tx.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).Update(cls.Grade.Kv(4)).Error)
 
 	// Two columns: Kw collects them into one map
 	// 多列：Kw 把它们收进同一个 map
-	require.NoError(t, caseDB.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).Updates(cls.Kw(cls.Enrolled.Kv(true)).Kw(cls.Points.Kv(70)).AsMap()).Error)
+	require.NoError(t, tx.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).Updates(cls.Kw(cls.Enrolled.Kv(true)).Kw(cls.Points.Kv(70)).AsMap()).Error)
 
 	// Based on its own value: KeAdd gives points = points + 5
 	// 在自身的值上做加法：KeAdd 生成 points = points + 5
-	require.NoError(t, caseDB.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).UpdateColumn(cls.Points.KeAdd(5)).Error)
+	require.NoError(t, tx.Model(&models.Student{}).Where(cls.Name.Eq("Carmen")).UpdateColumn(cls.Points.KeAdd(5)).Error)
 
 	var carmen models.Student
-	require.NoError(t, caseDB.Where(cls.Name.Eq("Carmen")).First(&carmen).Error)
+	require.NoError(t, tx.Where(cls.Name.Eq("Carmen")).First(&carmen).Error)
 	require.Equal(t, 4, carmen.Grade)
 	require.True(t, carmen.Enrolled)
 	require.Equal(t, 75, carmen.Points)

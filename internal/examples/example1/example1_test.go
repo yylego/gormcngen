@@ -28,9 +28,21 @@ func TestMain(m *testing.M) {
 
 	done.Done(db.AutoMigrate(&models.Student{}))
 	done.Done(db.Create([]*models.Student{
-		{Name: "Alice", Grade: 3, Enrolled: true},
-		{Name: "Bob", Grade: 2, Enrolled: true},
-		{Name: "Carmen", Grade: 3, Enrolled: false},
+		{
+			Name:     "Alice",
+			Grade:    3,
+			Enrolled: true,
+		},
+		{
+			Name:     "Bob",
+			Grade:    2,
+			Enrolled: true,
+		},
+		{
+			Name:     "Carmen",
+			Grade:    3,
+			Enrolled: false,
+		},
 	}).Error)
 
 	caseDB = db
@@ -38,7 +50,7 @@ func TestMain(m *testing.M) {
 }
 
 // TestColumns shows what the generated columns hold: the column name, with the field type as the type param
-// TestColumns 展示生成的列定义里有什么：列名，以字段类型作为类型参数
+// TestColumns 展示生成的列定义里的内容：列名，以字段类型作为类型参数
 func TestColumns(t *testing.T) {
 	cls := (&models.Student{}).Columns()
 
