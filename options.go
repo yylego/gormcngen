@@ -1,10 +1,3 @@
-// Package gormcngen: Configuration options used in intelligent code generation actions
-// Manages fine-grained aspects of AST-based code generation process
-// Supports various generation modes, tag handling, and output customization
-//
-// gormcngen: 智能代码生成行为的配置选项
-// 提供对基于 AST 代码生成过程的精细控制
-// 支持各种生成模式、标签处理和输出自定义
 package gormcngen
 
 // Options manages fine-grained aspects of code generation actions

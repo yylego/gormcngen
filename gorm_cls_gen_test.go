@@ -1,10 +1,8 @@
-// Package gormcngen_test validates CodeGenerationConfig with multiple GORM models
-// Auto tests intelligent code injection and smart updates
-// Demonstrates type-safe column struct and Columns() method generation
+// Package gormcngen_test checks the code that gormcngen writes, and how a second run updates an existing file
+// The generated columns get used in database queries in internal/examples
 //
-// gormcngen_test 验证 CodeGenerationConfig 的多模型代码生成
-// 自动测试智能代码注入和增量更新
-// 演示类型安全的列结构体和 Columns() 方法生成
+// gormcngen_test 检查 gormcngen 写出的代码，以及再次运行时怎样更新已有的文件
+// 拿生成的列实际查询数据库的用法在 internal/examples
 package gormcngen_test
 
 import (
@@ -18,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/gormcngen"
 	"github.com/yylego/rese"
-	"github.com/yylego/runpath"
 	"gorm.io/gorm"
 )
 
@@ -32,44 +29,6 @@ type Demo struct {
 	gorm.Model
 	Name string `gorm:"type:varchar(100);" cnm:"V名称"`
 	Type string `gorm:"type:varchar(100);" cnm:"V类型"`
-}
-
-// TestConfigs_Generate tests code generation with multiple GORM models
-// Validates that Columns() methods and column structs come out as expected
-//
-// TestConfigs_Generate 测试多个 GORM 模型的代码生成
-// 验证 Columns() 方法和列结构体能正确生成
-//
-//go:generate go test -run ^TestConfigs_Generate$ -tags=gormcngen_generate
-func TestConfigs_Generate(t *testing.T) {
-	path := runpath.PARENT.Join("column_fields_test.go")
-	t.Log(path)
-
-	options := gormcngen.NewOptions().
-		WithUseTagName(true)
-
-	cfg := gormcngen.NewConfigs([]any{
-		&Example{},
-		&Demo{},
-	}, options, path)
-	cfg.WithNoBuildDirective() // The tests below use the generated columns, so each build must include this file // 下面的测试要用生成的列，所以任何构建都包含它们
-	cfg.Generate()
-}
-
-// TestConfigs_GeneratedColumns uses the columns that TestConfigs_Generate writes into column_fields_test.go
-// TestConfigs_GeneratedColumns 使用 TestConfigs_Generate 写进 column_fields_test.go 的列定义
-func TestConfigs_GeneratedColumns(t *testing.T) {
-	exampleColumns := (&Example{}).Columns()
-	require.Equal(t, "rank", exampleColumns.Rank.Name())
-	stmt, value := exampleColumns.Rank.Gt(100)
-	require.Equal(t, "rank>?", stmt)
-	require.Equal(t, 100, value)
-
-	// The cnm tag names the fields, the column names come from GORM
-	// cnm 标签给字段命名，列名来自 GORM
-	demoColumns := (&Demo{}).Columns()
-	require.Equal(t, "name", demoColumns.V名称.Name())
-	require.Equal(t, "deleted_at", demoColumns.DeletedAt.Name())
 }
 
 // The code that gormcngen generates from Example with the default options, the tests below compare whole files against it

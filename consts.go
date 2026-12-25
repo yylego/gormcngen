@@ -1,6 +1,3 @@
-// Package gormcngen provides constants used in GORM code generation
-//
-// gormcngen 提供 GORM 代码生成中使用的常量
 package gormcngen
 
 // DirectiveSkipGenerate is the default build directive of generated files, see WithGoBuildDirective() and WithNoBuildDirective()

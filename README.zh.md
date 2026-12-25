@@ -95,6 +95,8 @@ type Account struct {
 创建 `internal/models/models.gen_test.go`：
 
 ```go
+//go:build gormcngen_generate || generate
+
 package models
 
 import (
@@ -125,7 +127,7 @@ func TestGenerateModels(t *testing.T) {
 }
 ```
 
-`Gen()` 不会改动手写的文件：文件不存在时新建，只有一行 `package` 时写进去，第一行是 `// Code generated using gormcngen. DO NOT EDIT.` 时更新。路径指到其他文件时，例如把 `models.gen.go` 写成 `models.go`，会直接 panic，文件保持原样。
+`Gen()` 不会改动手写的文件：文件不存在时新建，只有一行 `package` 时写进去，第一行是 `// Code generated using gormcngen. DO NOT EDIT.` 时更新。路径指到其他文件时，例如把 `models.gen.go` 写成 `models.go`，会直接 panic，文件保持原样。模型改名或从包里删除后，下一次 `Gen()` 会把它原来的列代码从生成文件里移除。
 
 文件生成以后，也可以要求它必须存在，目的是防止生成到错误的位置，测试文件改名时能马上发现：`absPath := osmustexist.FILE(runtestpath.SrcPath(t))`，`osmustexist` 来自 `github.com/yylego/osexistpath`。
 
@@ -152,7 +154,7 @@ go test ./internal/models
 
 //go:build !gormcngen_generate
 
-// Generated from: models.gen_test.go:25 -> models.TestGenerateModels
+// Generated from: models.gen_test.go:27 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
 
 package models
@@ -196,7 +198,7 @@ type AccountColumns struct {
 var account Account
 cls := account.Columns()
 
-// 完美的类型安全，零样板代码
+// 列名来自模型，值有类型检查
 err := db.Where(cls.Username.Eq("alice")).
          Where(cls.Age.Gte(18)).
          Where(cls.IsActive.Eq(true)).
@@ -257,9 +259,13 @@ configs.Gen()
 
 ### 使用方法
 
-**在测试文件中：**
+**在测试文件中：** 首行的构建约束让 `go test ./...` 不会改写生成文件，避免其他包正好在读它；只有执行 `go generate` 时才重新生成。
 
 ```go
+//go:build gormcngen_generate || generate
+
+package models
+
 //go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 func TestGenerateModels(t *testing.T) {
     // ... 配置 ...
@@ -672,7 +678,7 @@ func main() {
 - **[gormcnm](https://github.com/yylego/gormcnm)** - GORM 基础层，提供类型安全的列操作和条件构建
 - **[gormcngen](https://github.com/yylego/gormcngen)** - 使用 AST 的代码生成，实现类型安全的 GORM 操作（当前项目）
 - **[gormrepo](https://github.com/yylego/gormrepo)** - 仓储模式实现，遵循 GORM 最佳实践
-- **[gormmom](https://github.com/yylego/gormmom)** - 原生语言 GORM 标签生成引擎，支持智能列名
+- **[gormmom](https://github.com/yylego/gormmom)** - 检查用母语写字段的 GORM 模型，确保数据库里的名字合规
 - **[gormzhcn](https://github.com/yylego/gormzhcn)** - 完整的 GORM 中文编程接口
 
 每个包针对 GORM 开发的不同方面，从本地化到类型安全和代码生成。
@@ -712,11 +718,11 @@ MIT 许可证 - 详见 [LICENSE](LICENSE)。
 2. **克隆**：克隆 Fork 的项目（`git clone https://github.com/yourname/repo-name.git`）
 3. **导航**：进入克隆的项目（`cd repo-name`）
 4. **分支**：创建功能分支（`git checkout -b feature/xxx`）
-5. **编码**：实现您的更改并编写全面的测试
+5. **编码**：实现您的更改，并给主要用法写测试
 6. **测试**：（Golang 项目）确保测试通过（`go test ./...`）并遵循 Go 代码风格约定
 7. **文档**：面向用户的更改需要更新文档
 8. **暂存**：暂存更改（`git add .`）
-9. **提交**：提交更改（`git commit -m "Add feature xxx"`）确保向后兼容的代码
+9. **提交**：提交更改（`git commit -m "Add feature xxx"`）
 10. **推送**：推送到分支（`git push origin feature/xxx`）
 11. **PR**：在 GitHub 上打开 Merge Request（在 GitHub 网页上）并提供详细描述
 

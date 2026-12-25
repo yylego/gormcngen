@@ -1,10 +1,3 @@
-// Package gormcngen: Schema-based configuration and single-use code generation
-// Handles single instance schema analysis and targeted code generation
-// Provides precise management of column struct generation and method creation
-//
-// gormcngen: 基于 schema 的配置和单次使用代码生成
-// 处理单个模式 schema 分析和针对性代码生成
-// 提供对列结构体生成和方法创建的精确控制
 package gormcngen
 
 import (
@@ -30,6 +23,10 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm/schema"
 )
+
+// columnsSuffix goes behind the struct name to give the name of the columns struct, e.g. StudentColumns
+// columnsSuffix 接在模型名后面，组成列结构体的名字，如 StudentColumns
+const columnsSuffix = "Columns"
 
 // SchemaConfig holds configuration used in generating column methods and structures from GORM models
 // Contains parsed schema information along with generation options and naming preferences
@@ -57,11 +54,10 @@ func NewSchemaConfig(object any, options *Options) *SchemaConfig {
 		NoLowerCase:   false, //这是gorm默认的
 	}))
 
-	const structNameSuffix = "Columns"
 	structName := tern.BFF(options.exportedColumns, func() string {
-		return sch.Name + structNameSuffix // 通常定义的结构体名称是导出的
+		return sch.Name + columnsSuffix // 通常定义的结构体名称是导出的
 	}, func() string {
-		return utils.ConvertToUnexportable(sch.Name) + structNameSuffix
+		return utils.ConvertToUnexportable(sch.Name) + columnsSuffix
 	})
 
 	return &SchemaConfig{
@@ -76,11 +72,11 @@ func NewSchemaConfig(object any, options *Options) *SchemaConfig {
 // GenOutput holds the generated Columns() code, TableColumns() code and columns struct code, with the imports it needs
 // GenOutput 保存生成的 Columns() 代码、TableColumns() 代码和列结构体代码，以及它们需要的导入声明
 type GenOutput struct {
-	methodCode       string          // Generated Columns() method code // 生成的 Columns() 方法代码
-	tableColumnsCode string          // Generated TableColumns() method code // 生成的 TableColumns() 方法代码
-	structCode       string          // Generated structure code // 生成的结构体代码
-	pkgImports       map[string]bool // Package imports needed // 生成的代码需要导入的包
-	nestedTypes      []nestedType    // Shared types that the columns struct uses // 列结构体用到的共用类型
+	methodCode       string            // Generated Columns() method code // 生成的 Columns() 方法代码
+	tableColumnsCode string            // Generated TableColumns() method code // 生成的 TableColumns() 方法代码
+	structCode       string            // Generated structure code // 生成的结构体代码
+	pkgNames         map[string]string // Import paths needed, each with its package name // 生成的代码需要的导入路径，以及各自的包名
+	nestedTypes      []nestedType      // Shared types that the columns struct uses // 列结构体用到的共用类型
 }
 
 // MethodCode returns the generated Columns() code
@@ -104,7 +100,11 @@ func (x *GenOutput) StructCode() string {
 // PkgImports returns the import paths that the generated code needs
 // PkgImports 返回生成的代码需要的导入路径
 func (x *GenOutput) PkgImports() map[string]bool {
-	return x.pkgImports
+	pkgImports := make(map[string]bool, len(x.pkgNames))
+	for pkgPath := range x.pkgNames {
+		pkgImports[pkgPath] = true
+	}
+	return pkgImports
 }
 
 // Generate works the same as Gen
@@ -156,8 +156,8 @@ func (c *SchemaConfig) gen(names map[reflect.Type]string) *GenOutput {
 	operationClass := reflect.TypeFor[gormcnm.ColumnOperationClass]()
 	pkgNameGormCnm := filepath.Base(operationClass.PkgPath())
 
-	var pkgImports = map[string]bool{
-		operationClass.PkgPath(): true,
+	var pkgNames = map[string]string{
+		operationClass.PkgPath(): pkgNameGormCnm,
 	}
 
 	if c.options.embedColumnOperations {
@@ -200,7 +200,7 @@ func (c *SchemaConfig) gen(names map[reflect.Type]string) *GenOutput {
 
 		// Write the field type as Go source seen from the struct's own package, recording the imports it needs
 		// 以模型所在包的视角写出字段类型，并记下需要导入的包
-		columnGoTypeName := c.resolveTypeName(field.FieldType, pkgImports)
+		columnGoTypeName := c.resolveTypeName(field.FieldType, pkgNames)
 		structFieldName, ok := c.resolveNewFieldName(field)
 		if !ok {
 			continue // 某些场景下不需要获得列名
@@ -282,7 +282,7 @@ func (c *SchemaConfig) gen(names map[reflect.Type]string) *GenOutput {
 		methodCode:       strings.TrimSpace(methodPtx.String()),
 		tableColumnsCode: strings.TrimSpace(tableColumnsPtx.String()),
 		structCode:       strings.TrimSpace(structPtx.String()),
-		pkgImports:       pkgImports,
+		pkgNames:         pkgNames,
 		nestedTypes:      nestedTypes,
 	}
 }
@@ -358,27 +358,27 @@ func (c *SchemaConfig) resolveFieldAccess(field *schema.Field) (string, bool) {
 }
 
 // resolveTypeName writes a field type as Go source seen from the struct's own package.
-// Types from that package keep bare names; types from elsewhere get the package name and go into pkgImports.
+// Types from that package keep bare names; types from elsewhere get the package name, and pkgNames records the import path with that name.
 // Pointers, slices, arrays, maps, unnamed structs and generic type args are handled at each nesting step.
 //
 // resolveTypeName 以模型所在包的视角，把字段类型写成 Go 源码。
-// 模型包内的类型不加包名；其他包的类型加上包名，并在 pkgImports 中记录。
+// 模型包内的类型不加包名；其他包的类型加上包名，并在 pkgNames 中记录导入路径和包名。
 // 指针、切片、数组、map、匿名结构体和泛型类型参数都逐层处理。
-func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]bool) string {
+func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgNames map[string]string) string {
 	if typ.Name() == "" {
 		switch typ.Kind() {
 		case reflect.Pointer:
-			return "*" + c.resolveTypeName(typ.Elem(), pkgImports)
+			return "*" + c.resolveTypeName(typ.Elem(), pkgNames)
 		case reflect.Slice:
-			return "[]" + c.resolveTypeName(typ.Elem(), pkgImports)
+			return "[]" + c.resolveTypeName(typ.Elem(), pkgNames)
 		case reflect.Array:
-			return fmt.Sprintf("[%d]%s", typ.Len(), c.resolveTypeName(typ.Elem(), pkgImports))
+			return fmt.Sprintf("[%d]%s", typ.Len(), c.resolveTypeName(typ.Elem(), pkgNames))
 		case reflect.Map:
-			return "map[" + c.resolveTypeName(typ.Key(), pkgImports) + "]" + c.resolveTypeName(typ.Elem(), pkgImports)
+			return "map[" + c.resolveTypeName(typ.Key(), pkgNames) + "]" + c.resolveTypeName(typ.Elem(), pkgNames)
 		case reflect.Struct:
 			members := make([]string, 0, typ.NumField())
 			for field := range typ.Fields() {
-				member := c.resolveTypeName(field.Type, pkgImports)
+				member := c.resolveTypeName(field.Type, pkgNames)
 				if !field.Anonymous {
 					member = field.Name + " " + member
 				}
@@ -394,14 +394,14 @@ func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]b
 	}
 	name := typ.Name()
 	if idx := strings.IndexByte(name, '['); idx >= 0 {
-		name = name[:idx] + c.resolveTypeArgs(name[idx:], pkgImports)
+		name = name[:idx] + c.resolveTypeArgs(name[idx:], pkgNames)
 	}
 	pkgPath := typ.PkgPath()
 	if pkgPath == "" || pkgPath == c.sch.ModelType.PkgPath() { // Predeclared types and types of the struct's own package // 预声明类型和模型包内的类型
 		return name
 	}
-	pkgImports[pkgPath] = true
 	pkgName, _, _ := strings.Cut(typ.String(), ".") // reflect puts the package name first // reflect 在开头写的是真实包名
+	pkgNames[pkgPath] = pkgName
 	return pkgName + "." + name
 }
 
@@ -410,13 +410,15 @@ func (c *SchemaConfig) resolveTypeName(typ reflect.Type, pkgImports map[string]b
 //
 // resolveTypeArgs 把泛型类型参数里的导入路径改写成包名，规则同 resolveTypeName。
 // 这里 reflect 只给出导入路径，因此包名取路径最后一段（去掉 ".vN" 或 "/vN" 版本后缀）。
-func (c *SchemaConfig) resolveTypeArgs(args string, pkgImports map[string]bool) string {
+func (c *SchemaConfig) resolveTypeArgs(args string, pkgNames map[string]string) string {
 	return utils.ReplaceTypeArgs(args, func(pkgPath string, name string) string {
 		if pkgPath == c.sch.ModelType.PkgPath() {
 			return name
 		}
-		pkgImports[pkgPath] = true
-		return utils.PackageNameOfPath(pkgPath) + "." + name
+		if pkgNames[pkgPath] == "" { // A name that reflect gave to a different field goes first // 别的字段已由 reflect 给出包名时，沿用那个名字
+			pkgNames[pkgPath] = utils.PackageNameOfPath(pkgPath)
+		}
+		return pkgNames[pkgPath] + "." + name
 	})
 }
 

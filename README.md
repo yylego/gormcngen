@@ -95,6 +95,8 @@ Write the code generation logic in the test file, configure generation options a
 Create `internal/models/models.gen_test.go`:
 
 ```go
+//go:build gormcngen_generate || generate
+
 package models
 
 import (
@@ -125,7 +127,7 @@ func TestGenerateModels(t *testing.T) {
 }
 ```
 
-`Gen()` does not touch handwritten files. It creates a missing file, fills a file with just the `package` line, and updates a file whose first line is `// Code generated using gormcngen. DO NOT EDIT.`. When the path points at a different file, such as `models.go` in place of `models.gen.go`, it panics and leaves the file as it is.
+`Gen()` does not touch handwritten files. It creates a missing file, fills a file with just the `package` line, and updates a file whose first line is `// Code generated using gormcngen. DO NOT EDIT.`. When the path points at a different file, such as `models.go` in place of `models.gen.go`, it panics and leaves the file as it is. Once the package does not declare a struct anymore, e.g. it has a new name, the next `Gen()` removes its old columns code from the generated file.
 
 Once the file exists, you can also demand that it remains there, so a renamed test file gets noticed at once: `absPath := osmustexist.FILE(runtestpath.SrcPath(t))`, with `osmustexist` from `github.com/yylego/osexistpath`.
 
@@ -152,7 +154,7 @@ The generated `models.gen.go` contains:
 
 //go:build !gormcngen_generate
 
-// Generated from: models.gen_test.go:25 -> models.TestGenerateModels
+// Generated from: models.gen_test.go:27 -> models.TestGenerateModels
 // ========== GORMCNGEN:DO-NOT-EDIT-MARKER:END ==========
 
 package models
@@ -196,7 +198,7 @@ Now when writing business code, you can use the generated type-safe column metho
 var account Account
 cls := account.Columns()
 
-// Perfect type protection with zero boilerplate
+// The column names come from the struct, and the values are type-checked
 err := db.Where(cls.Username.Eq("alice")).
          Where(cls.Age.Gte(18)).
          Where(cls.IsActive.Eq(true)).
@@ -257,9 +259,13 @@ This tells Go:
 
 ### Usage
 
-**In the test file:**
+**In the test file:** the first line keeps `go test ./...` from rewriting the generated file while the build of a different package reads it; the code gets regenerated just on `go generate`.
 
 ```go
+//go:build gormcngen_generate || generate
+
+package models
+
 //go:generate go test -run ^TestGenerateModels$ -tags=gormcngen_generate
 func TestGenerateModels(t *testing.T) {
     // ... configuration ...
@@ -672,7 +678,7 @@ Explore the complete GORM ecosystem with these integrated packages:
 - **[gormcnm](https://github.com/yylego/gormcnm)** - GORM foundation providing type-safe columns and condition builders
 - **[gormcngen](https://github.com/yylego/gormcngen)** - Code generation using AST enabling type-safe GORM operations (this project)
 - **[gormrepo](https://github.com/yylego/gormrepo)** - Repo pattern implementation with GORM best practices
-- **[gormmom](https://github.com/yylego/gormmom)** - Native language GORM tag generation engine with smart column naming
+- **[gormmom](https://github.com/yylego/gormmom)** - Checks that GORM structs with native language fields give database-safe names
 - **[gormzhcn](https://github.com/yylego/gormzhcn)** - Complete Chinese programming interface with GORM
 
 Each package targets different aspects of GORM development, from localization to type protection and code generation.
@@ -712,11 +718,11 @@ New code contributions, follow this process:
 2. **Clone**: Clone the forked project (`git clone https://github.com/yourname/repo-name.git`).
 3. **Navigate**: Navigate to the cloned project (`cd repo-name`)
 4. **Branch**: Create a feature branch (`git checkout -b feature/xxx`).
-5. **Code**: Implement the changes with comprehensive tests
+5. **Code**: Implement the changes, with tests on the main use cases
 6. **Testing**: (Golang project) Ensure tests pass (`go test ./...`) and follow Go code style conventions
 7. **Documentation**: Update documentation to support client-facing changes
 8. **Stage**: Stage changes (`git add .`)
-9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`) ensuring backward compatible code
+9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`)
 10. **Push**: Push to the branch (`git push origin feature/xxx`).
 11. **PR**: Open a merge request on GitHub (on the GitHub webpage) with detailed description.
 

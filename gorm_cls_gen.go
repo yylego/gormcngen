@@ -1,12 +1,10 @@
-// Package gormcngen: Intelligent GORM code generation engine with AST-grade precision
-// Auto generates type-safe column structs and Columns() methods from GORM models
-// Supports complex scenarios including embedded fields, custom tags, and native language columns
-// Provides intelligent code injection and smart updates to achieve zero-maintenance workflows
+// Package gormcngen generates type-safe column structs and Columns() methods from GORM models
+// Supports embedded fields, custom tags, and field names in native languages
+// Running it again updates the generated code in place, and removes the code of structs that are gone
 //
-// gormcngen: 智能 GORM 代码生成引擎，具备 AST 级精度
-// 从 GORM 模型自动生成类型安全的列结构体和 Columns() 方法
-// 支持嵌入字段、自定义标签和原生语言列等复杂场景
-// 提供智能代码注入和增量更新，实现零维护工作流
+// gormcngen: 从 GORM 模型生成类型安全的列结构体和 Columns() 方法
+// 支持嵌入字段、自定义标签和母语字段名
+// 再次运行时原地更新生成的代码，并移除已经不存在的模型的代码
 package gormcngen
 
 import (
@@ -39,13 +37,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// CodeGenerationConfig defines the configuration used in intelligent code generation
-// Contains schema configurations and output paths used in AST-based code generation
-// Manages the entire code generation workflow from analysis to output
-//
-// CodeGenerationConfig 定义智能代码生成的配置
-// 包含基于 AST 代码生成的 schema 配置和输出路径
-// 管理从分析到输出的整个代码生成工作流
+// CodeGenerationConfig holds one generation batch: the schemas, the output paths and the settings of the generated files
+// CodeGenerationConfig 保存一批生成任务：各个 schema、输出路径和生成文件的设置
 type CodeGenerationConfig struct {
 	schemas          []*SchemaConfig         // Schema configurations used in code generation // 用于代码生成的 schema 配置
 	methodOutputPath string                  // Output path of generated method code // 生成方法代码的输出路径
@@ -171,26 +164,21 @@ func (cfg *Configs) WithNoBuildDirective() *Configs {
 	return cfg
 }
 
-// Generate triggers the intelligent code generation process
-// Executes the complete AST-based code generation workflow
-// Convenience method that calls Gen() with enhanced API design
-//
-// Generate 触发智能代码生成过程
-// 执行完整的基于 AST 的代码生成工作流
-// 便利方法，调用 Gen() 以提供更好的 API 人机工学
+// Generate works the same as Gen
+// Generate 与 Gen 相同
 func (cfg *Configs) Generate() {
 	cfg.Gen()
 }
 
-// Gen is the core AST-powered code generation engine
-// Analyzes provided schemas and generates type-safe column structs and methods
-// Handles complex scenarios including existing code detection, smart updates, and intelligent merging
-// Uses sophisticated AST manipulation to ensure precise code injection without breaking existing logic
+// Gen writes the columns structs and methods of the batch into the output files
+// Code of these structs that the files have gets updated in place, new code goes to the end of the file
+// Code of a struct that the package does not declare anymore gets removed, code of the remaining structs outside the batch stays
+// When something conflicts it panics before the first write, leaving the files unchanged
 //
-// Gen 是核心的 AST 驱动代码生成引擎
-// 分析提供的 schema 并生成类型安全的列结构体和方法
-// 处理包括现有代码检测、增量更新和智能合并在内的复杂场景
-// 使用精巧的 AST 操作精准注入代码，不破坏现有逻辑
+// Gen 把这一批模型的列结构体和方法写进输出文件
+// 文件里已有这些模型的代码时原地更新，新的代码追加到文件末尾
+// 包里已经不再声明的模型，它的代码会移除；批次以外、仍然存在的模型，它的代码保留
+// 遇到冲突时在写第一个文件之前 panic，各个文件保持原样
 func (cfg *Configs) Gen() {
 	if len(cfg.nestedTypeNames) != 0 && !slices.ContainsFunc(cfg.schemas, func(schemaConfig *SchemaConfig) bool {
 		return schemaConfig.options.nestedColumns
@@ -200,11 +188,11 @@ func (cfg *Configs) Gen() {
 
 	// Define the elementType struct to store information about code blocks that need editing. // 定义 elementType 结构体，用于存储需要编辑的代码块信息
 	type elementType struct {
-		sourcePath     string          // Path to the source file containing the code block // 源文件路径
-		astNode        ast.Node        // AST node representing the code block // 代码块对应的 AST 节点
-		exist          bool            // Flag indicating code block existence // 标志位，指示代码块是否已存在
-		newSourceBlock string          // The new content of the code block to be inserted // 新代码块内容
-		pkgImports     map[string]bool // Set of new import statements to be added // 需要添加的导入包集合
+		sourcePath     string            // Path to the source file containing the code block // 源文件路径
+		astNode        ast.Node          // AST node representing the code block // 代码块对应的 AST 节点
+		exist          bool              // Flag indicating code block existence // 标志位，指示代码块是否已存在
+		newSourceBlock string            // The new content of the code block to be inserted // 新代码块内容
+		pkgNames       map[string]string // Import paths needed, each with its package name // 需要的导入路径，以及各自的包名
 	}
 
 	// determine the position-sequence of new code blocks. // 确定新增代码块的顺序位置。
@@ -215,7 +203,7 @@ func (cfg *Configs) Gen() {
 
 	// addEditingElement updates the block when it exists, otherwise appends it as a new block at the end of the file
 	// addEditingElement 代码块已存在时更新它，否则作为新代码块追加到文件末尾
-	addEditingElement := func(path string, astNode ast.Node, exist bool, newSourceBlock string, pkgImports map[string]bool) {
+	addEditingElement := func(path string, astNode ast.Node, exist bool, newSourceBlock string, pkgNames map[string]string) {
 		if !exist {
 			newCodeSequence++
 			astNode = syntaxgo_astnode.NewNode(token.Pos(newCodeSequence), 0)
@@ -225,7 +213,7 @@ func (cfg *Configs) Gen() {
 			astNode:        astNode,
 			exist:          exist,
 			newSourceBlock: newSourceBlock,
-			pkgImports:     pkgImports,
+			pkgNames:       pkgNames,
 		})
 	}
 
@@ -250,6 +238,7 @@ func (cfg *Configs) Gen() {
 	nestedTypes := map[string]nestedType{} // Shared types of the batch // 这一批的共用类型
 	columnTypes := map[string]bool{}       // Names of the columns structs of the batch // 这一批的列结构体名字
 	schemaNames := map[string]bool{}       // Names of the models handled up to now // 已处理过的模型名字
+	var methodPath string                  // Absolute path of the method output // 方法输出文件的绝对路径
 	var structPath string                  // Absolute path of the struct output // 结构体输出文件的绝对路径
 	// Iterate through each schema configuration to generate the corresponding code. // 遍历每个 schema 配置，生成相应的代码
 	for _, schemaConfig := range cfg.schemas {
@@ -264,20 +253,21 @@ func (cfg *Configs) Gen() {
 		// Handle method-related code logic. // 处理与方法相关的代码逻辑
 		if path := cfg.methodOutputPath; path != "" {
 			path = rese.V1(filepath.Abs(path))
+			methodPath = path
 			astFile := parseAstFile(path, schemaConfig)
 
 			// Locate the AST definition of the method. // 查找方法的 AST 定义
 			methodTypeDeclaration, ok := syntaxgo_search.FindFunctionByReceiverAndName(astFile, schemaConfig.sch.Name, schemaConfig.methodName)
 			// 当函数不存在时，是否生成它。前面的当函数已存在时，就必须更新它的内容，避免剩个不维护的函数，被其他逻辑误用
 			if ok || schemaConfig.options.columnsMethod {
-				addEditingElement(path, methodTypeDeclaration, ok, output.methodCode, output.pkgImports)
+				addEditingElement(path, methodTypeDeclaration, ok, output.methodCode, output.pkgNames)
 			} else {
 				zaplog.LOG.Debug("choose not gen new simple columns function so skip", zap.String("name", schemaConfig.sch.Name+"."+schemaConfig.methodName))
 			}
 
 			methodTypeDeclaration, ok = syntaxgo_search.FindFunctionByReceiverAndName(astFile, schemaConfig.sch.Name, schemaConfig.methodNameTableColumns)
 			if schemaConfig.options.tableColumns {
-				addEditingElement(path, methodTypeDeclaration, ok, output.tableColumnsCode, output.pkgImports)
+				addEditingElement(path, methodTypeDeclaration, ok, output.tableColumnsCode, output.pkgNames)
 			} else if ok && isGeneratedTableColumns(astFile, methodTypeDeclaration) {
 				addEditingElement(path, methodTypeDeclaration, true, "", nil)
 			}
@@ -314,7 +304,7 @@ func (cfg *Configs) Gen() {
 			if ok { // The located node starts at the type name, the "type" keyword in front of it stays in the file // 找到的节点从类型名开始，前面的 type 关键字留在文件里
 				structCode = strings.TrimPrefix(structCode, "type ")
 			}
-			addEditingElement(path, structTypeDeclaration, ok, structCode, output.pkgImports)
+			addEditingElement(path, structTypeDeclaration, ok, structCode, output.pkgNames)
 			columnTypes[schemaConfig.structName] = true
 			for _, nested := range output.nestedTypes {
 				if previous, ok := nestedTypes[nested.name]; ok {
@@ -324,6 +314,36 @@ func (cfg *Configs) Gen() {
 					continue
 				}
 				nestedTypes[nested.name] = nested
+			}
+		}
+	}
+
+	// Remove the code of the structs that the package does not declare anymore, since it refers to a missing type and breaks the build.
+	// This goes on just when the package of the output file declares each struct of the batch, otherwise the declarations sit elsewhere.
+	//
+	// 移除已改名或删除的模型留下的代码，它引用的类型已经不存在，会让编译失败。
+	// 输出文件所在的包声明了这一批的每个模型时才这样做，否则模型的声明在别处，无从判断。
+	if methodPath != "" {
+		methodFile := path2astFile[methodPath]
+		declared := readPackageTypes(methodPath, methodFile.Name.Name)
+		if !slices.ContainsFunc(cfg.schemas, func(schemaConfig *SchemaConfig) bool {
+			return !declared[schemaConfig.sch.Name]
+		}) {
+			replaced := map[ast.Node]bool{}
+			for _, elem := range editingElements {
+				replaced[elem.astNode] = true
+			}
+			for _, method := range findStaleMethods(methodFile, declared) {
+				zaplog.LOG.Debug("remove columns method of a missing struct", zap.String("name", method.structName+"."+method.node.Name.Name))
+				addEditingElement(methodPath, method.node, true, "", nil)
+				if structPath == "" {
+					continue
+				}
+				structFile := path2astFile[structPath]
+				if spec := findColumnStruct(structFile, method.columnType); spec != nil && !replaced[spec] {
+					replaced[spec] = true // Columns() and TableColumns() lead to the same struct // Columns() 和 TableColumns() 指向同一个结构体
+					addEditingElement(structPath, resolveBlock(structFile, spec), true, "", nil)
+				}
 			}
 		}
 	}
@@ -368,6 +388,26 @@ func (cfg *Configs) Gen() {
 		}
 	}
 
+	// Collect the imports that each file needs, and drop the old ones whose package name now belongs to a different path
+	// 收集每个文件需要的导入路径，并去掉包名已经改由另一条路径使用的旧导入声明
+	var path2pkgNames = map[string]map[string]string{}
+	var path2replaced = map[string][]ast.Node{}
+	for _, elem := range editingElements {
+		if path2pkgNames[elem.sourcePath] == nil {
+			path2pkgNames[elem.sourcePath] = map[string]string{}
+		}
+		maps.Copy(path2pkgNames[elem.sourcePath], elem.pkgNames)
+		if elem.exist {
+			path2replaced[elem.sourcePath] = append(path2replaced[elem.sourcePath], elem.astNode)
+		}
+	}
+	for path, pkgNames := range path2pkgNames {
+		checkPackageNames(path, pkgNames)
+		for _, node := range findStaleImports(path, path2astFile[path], pkgNames, path2replaced[path]) {
+			addEditingElement(path, node, true, "", nil)
+		}
+	}
+
 	// Sort the elements based on existence, with existing code blocks prioritized. // 根据代码块的存在性进行排序，优先处理已存在的代码块
 	sortx.SortVStable(editingElements, func(a, b *elementType) bool {
 		if a.exist != b.exist {
@@ -383,19 +423,17 @@ func (cfg *Configs) Gen() {
 
 	// Map file paths to corresponding source code and imports. // 将文件路径与其对应的源代码和导入包映射
 	type sourceAndImportsTuple struct {
-		sourceCode []byte          // Source code of the go file // 源文件的完整源代码
-		pkgImports map[string]bool // Required import statements // 需要导入的包
+		sourceCode []byte            // Source code of the go file // 源文件的完整源代码
+		pkgNames   map[string]string // Import paths needed, each with its package name // 需要的导入路径，以及各自的包名
 	}
 
 	var path2codeMap = map[string]*sourceAndImportsTuple{} // 文件路径与源代码映射
 
 	// Initialize the mapping of each file that needs editing. // 为每个需要编辑的文件初始化映射
-	for _, elem := range editingElements {
-		if _, ok := path2codeMap[elem.sourcePath]; !ok {
-			path2codeMap[elem.sourcePath] = &sourceAndImportsTuple{
-				sourceCode: path2source[elem.sourcePath], // The source code before the edits // 编辑之前的源代码
-				pkgImports: map[string]bool{},            // Initialize with a blank set of imports // 初始化为空的导入包集合
-			}
+	for path, pkgNames := range path2pkgNames {
+		path2codeMap[path] = &sourceAndImportsTuple{
+			sourceCode: path2source[path], // The source code before the edits // 编辑之前的源代码
+			pkgNames:   pkgNames,
 		}
 	}
 
@@ -413,10 +451,6 @@ func (cfg *Configs) Gen() {
 			codeBlockBytes := []byte(elem.newSourceBlock)
 			tuple.sourceCode = append(tuple.sourceCode, codeBlockBytes...)
 		}
-		// Add required imports to the set // 添加所需的导入包
-		for pkgPath := range elem.pkgImports {
-			tuple.pkgImports[pkgPath] = true
-		}
 	}
 
 	if len(nestedTypes) != 0 {
@@ -426,10 +460,10 @@ func (cfg *Configs) Gen() {
 	// Inject the required imports into the source code. // 将必要的导入包注入源代码
 	for _, tuple := range path2codeMap {
 		options := syntaxgo_ast.NewPackageImportOptions()
-		options.AddPkgPaths(slices.Sorted(maps.Keys(tuple.pkgImports)))
+		options.AddPkgPaths(slices.Sorted(maps.Keys(tuple.pkgNames)))
 		options.AddInferredObject(gormcnm.ColumnOperationClass{})
 
-		tuple.sourceCode = options.InjectImports(tuple.sourceCode)
+		tuple.sourceCode = rese.A1(options.InjectImports(tuple.sourceCode))
 	}
 
 	// Put the generated heading at the top of each file // 在每个文件开头写上生成文件头
